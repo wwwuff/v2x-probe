@@ -1,0 +1,38 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: wuff's v2x probe
+
+Files: *
+Copyright: 2026 Christian Wolf
+License: GPL-3+
+
+Files: usr/share/v2x-probe/firmware/v2x-probe.bin
+Copyright: 2026 Christian Wolf
+           2015-2026 Espressif Systems (Shanghai) CO LTD
+           Apache Mynewt NimBLE contributors
+License: Expat and Apache-2.0
+Comment: Eigener Teil MIT (Expat). Enthaelt ESP-IDF 6.1 und dessen Funkbibliotheken (Apache-2.0),
+ die Espressif nur in uebersetzter Form anbietet.
+
+Files: usr/share/v2x-probe/v2xprobe/vendor/pycrate_*
+Copyright: 2016-2026 Benoit Michau, ANSSI, P1Sec
+License: LGPL-2.1+
+
+Files: usr/share/v2x-probe/v2xprobe/vendor/esptool/*
+Copyright: 2014-2025 Fredrik Ahlberg, Angus Gratton, Espressif Systems (Shanghai) CO LTD, other contributors
+License: GPL-2+
+
+Files: usr/share/v2x-probe/v2xprobe/web/leaflet.*
+Copyright: 2010-2023 Volodymyr Agafonkin
+           2010-2011 CloudMade
+License: BSD-2-Clause
+
+License: GPL-3+
+ Siehe /usr/share/common-licenses/GPL-3
+License: GPL-2+
+ Siehe /usr/share/common-licenses/GPL-2
+License: LGPL-2.1+
+ Siehe /usr/share/common-licenses/LGPL-2.1
+License: Expat and Apache-2.0
+ Siehe /usr/share/common-licenses/Apache-2.0; MIT-Text in firmware/LICENSE im Quelltext.
+License: BSD-2-Clause
+ Siehe /usr/share/v2x-probe/v2xprobe/vendor/LICENSE.leaflet

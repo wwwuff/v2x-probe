@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>wuff's v2x probe</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><strong>wuff's v2x probe</strong></div>
+  <nav><a href="#karte" data-t>Karte</a><a href="#kontakte" data-t>Kontakte</a><a href="#statistik" data-t>Statistik</a><a href="#info" data-t>Info</a></nav>
+  <div class="right">
+    <a id="conn" class="btn" href="#verbinden"><i class="dot"></i><span></span></a>
+    <button id="otm" class="switch" type="button" role="switch" aria-checked="false"><i></i><span><b>OpenTrafficMap</b><small></small></span></button>
+  </div>
+</header>
+<div id="warn" role="alert" hidden><span></span><button type="button" class="btn" data-t>Verstanden</button></div>
+<div id="fw" class="note" role="status" hidden><span></span><a class="btn" href="#verbinden" data-t>Firmware aufspielen</a></div>
+<main id="page-karte" class="mapside">
+  <section id="mapbox" data-ta aria-label="Karte">
+    <div id="map"></div>
+    <div class="seg over tl"><button type="button" data-mode="live" data-t>Aktuell</button><button type="button" data-mode="all" data-t>Alle je gesehenen</button></div>
+    <label class="over bl check"><input type="checkbox" id="tracks" checked><span data-t>Spuren der letzten 120 min</span></label>
+    <div id="maphint" class="over" hidden></div>
+  </section>
+  <div id="right">
+    <aside id="side"></aside>
+    <section id="term" data-ta aria-label="Verbindung zum Modul in Echtzeit">
+      <button type="button" id="t-top" aria-expanded="true"><b data-t>Modul in Echtzeit</b><span id="t-n"></span><i aria-hidden="true"></i></button>
+      <div id="t-out" tabindex="0"></div>
+    </section>
+  </div>
+</main>
+<main id="page" hidden></main>
+<footer><span id="f-rate"></span><span id="f-total"></span><span id="f-listen"></span><span id="f-fw"></span><span id="f-mode"></span></footer>
+<div id="toast" role="status" hidden></div>
+<script src="leaflet.js"></script>
+<script src="texte.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

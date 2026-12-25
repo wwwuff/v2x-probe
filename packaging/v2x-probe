@@ -1,0 +1,2 @@
+#!/bin/sh
+PYTHONPATH=/usr/share/v2x-probe PYTHONDONTWRITEBYTECODE=1 exec /usr/bin/python3 -m v2xprobe "$@"

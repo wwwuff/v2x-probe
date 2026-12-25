@@ -1,0 +1,13 @@
+Package: v2x-probe
+Version: @V@
+Architecture: all
+Maintainer: Christian Wolf <v2x-probe@localhost>
+Installed-Size: @S@
+Depends: python3 (>= 3.10), python3-gi, gir1.2-gtk-4.0, gir1.2-adw-1, gir1.2-webkit-6.0, python3-bleak, python3-serial, python3-paho-mqtt, python3-intelhex, bluez, xdg-utils, xdg-user-dirs, ca-certificates
+Section: net
+Priority: optional
+Description: show and collect V2X reception with an ESP32-C5
+ Shows on a map what traffic lights, trams, buses and cars nearby transmit on
+ 5.9 GHz (802.11p, ITS-G5). The ESP32-C5 only receives and passes everything on
+ via Bluetooth or USB. Contacts are kept in a CSV file. On request the packets
+ are shared live with OpenTrafficMap. Available in German, English and French.

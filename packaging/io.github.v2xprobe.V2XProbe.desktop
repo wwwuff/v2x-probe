@@ -1,0 +1,18 @@
+[Desktop Entry]
+Type=Application
+Name=wuff's v2x probe
+Comment=See traffic lights, trams and cars on 5.9 GHz
+Comment[de]=Ampeln, Straßenbahnen und Autos auf 5,9 GHz sehen
+Comment[fr]=Voir les feux, les tramways et les voitures sur 5,9 GHz
+Exec=v2x-probe
+Icon=io.github.v2xprobe.V2XProbe
+Categories=Network;
+Keywords=V2X;ITS-G5;C-ITS;Ampel;OpenTrafficMap;
+StartupNotify=true
+Actions=beispiel;
+
+[Desktop Action beispiel]
+Name=Demo without a receiver
+Name[de]=Beispiel ohne Empfänger ansehen
+Name[fr]=Démo sans récepteur
+Exec=v2x-probe --demo
