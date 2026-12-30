@@ -2,6 +2,7 @@
 # Copyright (C) 2026 Christian Wolf
 """Beispielverkehr rund um den Praterstern: echte, vollstaendig kodierte Pakete zum Ausprobieren
 ohne Empfaenger (v2x-probe --demo) und fuer die Tests. Alles frei erfunden."""
+import functools
 import hashlib
 import math
 import random
@@ -29,6 +30,16 @@ def _cert(name, issuer):
             "signature": ("ecdsaNistP256Signature", {"rSig": ("x-only", h), "sSig": h})}
 
 
+def _alone(fn):
+    """nicht gleichzeitig mit dem Dekoder, beide benutzen dieselben Bausteine"""
+    @functools.wraps(fn)
+    def run(*a, **k):
+        with D.LOCK:
+            return fn(*a, **k)
+    return run
+
+
+@_alone
 def frame(mac, its, port, lat, lon, speed=0.0, heading=0.0, gn_type=5, cert=None, full_cert=False,
           area=None, now=None):
     """ITS-Nachricht in BTP-B, GeoNetworking, ggf. Signaturhuelle und 802.11 verpacken"""
@@ -73,6 +84,7 @@ def _ref(lat, lon):
             "altitude": {"altitudeValue": 16000, "altitudeConfidence": "alt-005-00"}}
 
 
+@_alone
 def cam(station, typ, lat, lon, speed, heading, length, width, role=None, line=None, siren=None, now=None):
     now = time.time() if now is None else now
     p = {"basicContainer": {"stationType": typ, "referencePosition": _ref(lat, lon)},
@@ -102,6 +114,7 @@ def cam(station, typ, lat, lon, speed, heading, length, width, role=None, line=N
     return pdu.to_uper()
 
 
+@_alone
 def denm(station, seq, lat, lon, cause, sub=0, ended=False, now=None):
     now = time.time() if now is None else now
     t = int((now - TAI_2004) * 1000)
@@ -117,6 +130,7 @@ def denm(station, seq, lat, lon, cause, sub=0, ended=False, now=None):
     return pdu.to_uper()
 
 
+@_alone
 def spatem(station, iid, name, groups, now):
     """groups: Signalgruppe -> (Zustand, Restzeit in s)"""
     def mark(rest):
@@ -131,20 +145,40 @@ def spatem(station, iid, name, groups, now):
     return pdu.to_uper()
 
 
-def mapem(station, iid, name, lat, lon, lanes):
-    """lanes: (Nummer, Richtung vom Mittelpunkt in Grad, Signalgruppe)"""
+@_alone
+def mapem(station, iid, name, lat, lon, turn, rev=1):
+    """Vierarmige Kreuzung, um turn Grad gedreht. Je Arm zwei Zufahrten (links; geradeaus und rechts), eine Ausfahrt
+    und ein Schutzweg. Signalgruppen: 1 und 2 die beiden Achsen, 3 und 4 deren Linksabbieger, 5 und 6 Schutzwege."""
     out = []
-    for n, brg, grp in lanes:
-        def d(m):
-            return {"delta": ("node-XY6", {"x": round(math.sin(math.radians(brg)) * m * 100),
-                                           "y": round(math.cos(math.radians(brg)) * m * 100)})}
-        out.append({"laneID": n, "laneAttributes": {"directionalUse": (2, 2), "sharedWith": (0, 10),
-                                                    "laneType": ("vehicle", (0, 8))},
-                    "nodeList": ("nodes", [d(14), d(40)]),
-                    "connectsTo": [{"connectingLane": {"lane": 99}, "signalGroup": grp}]})
+
+    def nodes(brg, side, a, b, bend=0.0):
+        """Punkte von a bis b Meter vor der Mitte, side Meter rechts der Achse nach aussen gesehen"""
+        r, pts = math.radians(brg), []
+        for d, s in ((a, side), ((a + b) / 2, side + bend), (b, side + 3 * bend)):
+            pts.append((round((math.sin(r) * d + math.cos(r) * s) * 100), round((math.cos(r) * d - math.sin(r) * s) * 100)))
+        n = [pts[0]] + [(q[0] - p[0], q[1] - p[1]) for p, q in zip(pts, pts[1:])]
+        return ("nodes", [{"delta": ("node-XY6", {"x": x, "y": y})} for x, y in n])
+
+    def lane(no, use, kind, geo, con=()):
+        d = {"laneID": no, "laneAttributes": {"directionalUse": (use, 2), "sharedWith": (0, 10), "laneType": kind}, "nodeList": geo}
+        if con:
+            d["connectsTo"] = [{"connectingLane": {"lane": to}, "signalGroup": g} for to, g in con]
+        out.append(d)
+    car = ("vehicle", (0, 8))
+    for arm in range(4):
+        brg, ax, base = turn + 90 * arm, arm % 2, 10 * arm
+        exit_ = [10 * ((arm + k) % 4) + 13 for k in range(4)]       # Ausfahrten: selbst, naechster Arm im Uhrzeigersinn ...
+        lane(base + 11, 2, car, nodes(brg, -1.75, 13, 55, 0.2), [(exit_[1], 3 + ax)])
+        lane(base + 12, 2, car, nodes(brg, -5.0, 13, 55, 0.2), [(exit_[2], 1 + ax), (exit_[3], 1 + ax)])
+        lane(base + 13, 1, car, nodes(brg, 2.5, 13, 55, 0.2))
+        r = math.radians(brg)
+        ends = [(round((math.sin(r) * 10 + math.cos(r) * s) * 100), round((math.cos(r) * 10 - math.sin(r) * s) * 100)) for s in (-8, 6)]
+        lane(base + 14, 3, ("crosswalk", (0, 16)), ("nodes", [
+            {"delta": ("node-XY6", {"x": ends[0][0], "y": ends[0][1]})},
+            {"delta": ("node-XY6", {"x": ends[1][0] - ends[0][0], "y": ends[1][1] - ends[0][1]})}]), [(base + 14, 5 + ax)])
     pdu = D._PDU[5]
-    pdu.set_val({"header": _hdr(5, station), "map": {"msgIssueRevision": 1, "intersections": [{
-        "name": name, "id": {"region": 40, "id": iid}, "revision": 1,
+    pdu.set_val({"header": _hdr(5, station), "map": {"msgIssueRevision": rev, "intersections": [{
+        "name": name, "id": {"region": 40, "id": iid}, "revision": rev, "laneWidth": 325,
         "refPoint": {"lat": round(lat * 1e7), "long": round(lon * 1e7)}, "laneSet": out}]}})
     return pdu.to_uper()
 
@@ -213,15 +247,17 @@ class World:
         for i, (name, iid, lat, lon) in enumerate(LIGHTS):
             mac, st, cert = "00:0d:41:12:00:%02x" % (16 + i), 900000 + iid, ("ampel%d" % iid, OTHER)
             c = (now + i * 17) % 60
-            a = (("protected-Movement-Allowed", 25 - c) if c < 25 else ("protected-clearance", 28 - c) if c < 28 else
-                 ("stop-And-Remain", 58 - c) if c < 58 else ("pre-Movement", 60 - c))
-            b = (("stop-And-Remain", 30 - c) if c < 30 else ("protected-Movement-Allowed", 54 - c) if c < 54 else
-                 ("protected-clearance", 57 - c) if c < 57 else ("stop-And-Remain", 90 - c))
-            out.append((frame(mac, spatem(st, iid, name, {1: a, 2: b}, now), 2004, lat, lon, gn_type=15, cert=cert,
+            go, stop, warn, soon = "protected-Movement-Allowed", "stop-And-Remain", "protected-clearance", "pre-Movement"
+
+            def lamp(green, yellow, until):          # Gruen von green bis yellow, dann 3 s Gelb
+                x = (c - green) % 60
+                n = (yellow - green) % 60
+                return (go, n - x) if x < n else (warn, n + 3 - x) if x < n + 3 else (soon, 60 - x) if x > 58 and until else (stop, 60 - x)
+            groups = {1: lamp(0, 20, 1), 3: lamp(4, 20, 1), 2: lamp(30, 48, 1), 4: lamp(34, 48, 1), 5: lamp(30, 44, 0), 6: lamp(0, 16, 0)}
+            out.append((frame(mac, spatem(st, iid, name, groups, now), 2004, lat, lon, gn_type=15, cert=cert,
                               full_cert=self.n % 3 == 0, now=now), -56 - 3 * i + r.randrange(-2, 3)))
             if self.n % 5 == 1:
-                lanes = [(1, 30 + 90 * i, 1), (2, 210 + 90 * i, 1), (3, 120 + 90 * i, 2), (4, 300 + 90 * i, 2)]
-                out.append((frame(mac, mapem(st, iid, name, lat, lon, lanes), 2003, lat, lon, gn_type=15, cert=cert,
+                out.append((frame(mac, mapem(st, iid, name, lat, lon, 30 + 12 * i), 2003, lat, lon, gn_type=15, cert=cert,
                                   now=now), -57 - 3 * i))
         for c in self.cars:
             if c.change_at is not None and t >= c.change_at:

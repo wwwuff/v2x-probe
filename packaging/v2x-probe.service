@@ -1,0 +1,12 @@
+# Dauerbetrieb ohne Bildschirm: systemctl --user enable --now v2x-probe
+[Unit]
+Description=wuff's v2x probe
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/v2x-probe --server
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

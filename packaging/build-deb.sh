@@ -16,9 +16,10 @@ i 755 packaging/v2x-probe usr/bin/v2x-probe
 i 644 packaging/io.github.v2xprobe.V2XProbe.desktop usr/share/applications/io.github.v2xprobe.V2XProbe.desktop
 i 644 app/v2xprobe/web/icon.svg usr/share/icons/hicolor/scalable/apps/io.github.v2xprobe.V2XProbe.svg
 i 644 packaging/70-v2x-probe.rules usr/lib/udev/rules.d/70-v2x-probe.rules
+i 644 packaging/v2x-probe.service usr/lib/systemd/user/v2x-probe.service
 i 644 packaging/copyright usr/share/doc/v2x-probe/copyright
 i 644 README.md usr/share/doc/v2x-probe/README.md
-printf 'v2x-probe (%s) stable; urgency=low\n\n  * Neuer Name, neues Logo, Verweise auf GitHub.\n\n -- Christian Wolf <v2x-probe@localhost>  Fri, 25 Dec 2026 23:30:00 +0100\n' "$V" | gzip -9n > "$R/usr/share/doc/v2x-probe/changelog.gz"
+printf 'v2x-probe (%s) stable; urgency=low\n\n  * Lagebild der Kreuzung mit Countdown, gespeicherte Plaene, eigene Fahrtrichtung, kleineres Terminal in der Karte.\n\n -- Christian Wolf <v2x-probe@localhost>  Wed, 30 Dec 2026 22:45:00 +0100\n' "$V" | gzip -9n > "$R/usr/share/doc/v2x-probe/changelog.gz"
 chmod 644 "$R/usr/share/doc/v2x-probe/changelog.gz"
 chmod -R u=rwX,go=rX "$R/usr"
 sed "s/@V@/$V/; s/@S@/$(du -sk "$R/usr" | cut -f1)/" packaging/control > "$R/DEBIAN/control"

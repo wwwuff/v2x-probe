@@ -17,6 +17,7 @@ function tr(s) {
   return s;
 }
 const model = s => tr(s).replace(/ lang(?=,| …|$)/g, ' ' + T`lang`);
+const WEB = document.documentElement.dataset.web === '1';      // Webseite im Netzwerk: nur ansehen
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 $$('[data-t]').forEach(e => { e.textContent = word(e.textContent); });
 $$('[data-ta]').forEach(e => e.setAttribute('aria-label', word(e.getAttribute('aria-label'))));
@@ -76,19 +77,20 @@ function icon(c, old) {
 }
 
 // ---------------------------------------------------------------- Karte
-const map = L.map('map', { zoomControl: false, preferCanvas: true, maxZoom: 19 });
-L.control.zoom({ position: 'bottomright', zoomInTitle: T`Hineinzoomen`, zoomOutTitle: T`Herauszoomen` }).addTo(map);
+const map = L.map('map', { zoomControl: false, preferCanvas: true, maxZoom: 21 });
+L.control.zoom({ position: 'topright', zoomInTitle: T`Hineinzoomen`, zoomOutTitle: T`Herauszoomen` }).addTo(map);
 map.attributionControl.setPrefix(false);
-L.tileLayer('/tiles/{z}/{x}/{y}.png', { maxZoom: 19, attribution: `© <a href="https://www.openstreetmap.org/copyright">${T`OpenStreetMap-Mitwirkende`}</a>` }).addTo(map);
+L.tileLayer(WEB ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: `© <a href="https://www.openstreetmap.org/copyright">${T`OpenStreetMap-Mitwirkende`}</a>` }).addTo(map);
 let placed = false;
 try { const v = JSON.parse(localStorage.view); map.setView(v.slice(0, 2), v[2]); } catch { map.setView([48.2082, 16.3738], 13); }
 map.on('moveend', () => { const c = map.getCenter(); try { localStorage.view = JSON.stringify([c.lat, c.lng, map.getZoom()]); } catch { } });
-const lay = { track: L.layerGroup().addTo(map), stop: L.layerGroup().addTo(map), old: L.layerGroup().addTo(map), live: L.layerGroup().addTo(map), home: L.layerGroup().addTo(map) };
+const here = () => S.gps?.lat != null ? [S.gps.lat, S.gps.lon] : S.home;
+const lay = { cov: L.layerGroup().addTo(map), track: L.layerGroup().addTo(map), stop: L.layerGroup().addTo(map), old: L.layerGroup().addTo(map), live: L.layerGroup().addTo(map), home: L.layerGroup().addTo(map) };
 const marks = new Map();
 function color(c) { return !c.fresh ? '#7d878e' : c.kind === 'Bus' ? '#6b3fc4' : COL[c.group] || COL.andere; }
 function drawLive() {
   const keep = new Set();
-  lay.track.clearLayers(); lay.stop.clearLayers();
+  lay.track.clearLayers(); drawPlans();
   for (const c of S.live) {
     if (c.lat == null) continue;
     keep.add(c.key);
@@ -102,12 +104,8 @@ function drawLive() {
       if (m.sig !== sig) m.setIcon(ic);
       m.setZIndexOffset(c.key === picked ? 1000 : c.fresh ? 500 : 0);
     }
-    m.sig = sig;
-    if ($('#tracks').checked && c.track) L.polyline(c.track, { color: color(c), weight: c.key === picked ? 8 : 6, opacity: c.key === picked ? .9 : document.documentElement.dataset.design === 'dunkel' ? .75 : .45, interactive: false }).addTo(lay.track);
-    if (c.stops && map.getZoom() >= 17 && c.light) for (const [a, o, g] of c.stops) {
-      const s = c.light.groups[g]?.s, f = { rot: '#ff3b30', rotgelb: '#ff8a1a', gelb: '#ffc21a', blinkt: '#ffc21a', gruen: '#1fd169' }[s] || '#8d979e';
-      L.circleMarker([a, o], { radius: 7, color: '#17212b', weight: 2, fillColor: f, fillOpacity: 1 }).bindTooltip(T`Signalgruppe ${g}: ${WORD[s] || T`unbekannt`}`).addTo(lay.stop);
-    }
+    m.sig = sig; m.setOpacity(map.getZoom() >= 19 && PLAN.has(c.key) ? 0 : 1);          // ganz nah zeigt der Plan selbst die Farben
+    if ($('#tracks').checked && c.track) L.polyline(c.track, { color: color(c), weight: c.key === picked ? 8 : $('#cov').checked ? 2 : 6, opacity: c.key === picked ? .9 : document.documentElement.dataset.design === 'dunkel' ? .75 : .45, interactive: false }).addTo(lay.track);
   }
   for (const [k, m] of marks) if (!keep.has(k)) { m.remove(); lay.live.removeLayer(m); marks.delete(k); }
   if (detail && detail.key === picked && !S.live.some(c => c.key === picked) && detail.track && $('#tracks').checked)
@@ -117,7 +115,186 @@ function drawLive() {
   if (!placed && S.live.length && page() === 'karte') { placed = true; fit(S.live); }
 }
 function fit(list) { const p = list.filter(c => c.lat != null).map(c => [c.lat, c.lon]); if (p.length) map.fitBounds(L.latLngBounds(p).pad(.15), { maxZoom: 16 }); }
-function drawHome() { lay.home.clearLayers(); if (S.home) L.circleMarker(S.home, { radius: 8, color: '#fff', weight: 3, fillColor: '#0b57c2', fillOpacity: 1 }).bindTooltip(T`Eigener Standort`).addTo(lay.home); }
+let meMk = null, meSig = '', hitT = 0;
+/** eigenes Symbol: Pfeil in Fahrtrichtung, nach einer Minute Stillstand ein Punkt */
+const meArrow = () => S.gps?.lat != null && S.gps.course != null && S.gps.still != null && S.gps.still < 60;
+function drawHome() {
+  lay.home.clearLayers();
+  const g = S.gps, p = here(), live = g?.lat != null;
+  if (!p) { meMk?.remove(); meMk = null; meSig = ''; return; }
+  if (live && g.acc > 5) L.circle(p, { radius: g.acc, stroke: false, fillColor: '#10c0c4', fillOpacity: .13, interactive: false }).addTo(lay.home);
+  const arrow = meArrow(), sig = arrow ? 'pfeil' : 'punkt';
+  if (!meMk) meMk = L.marker(p, { keyboard: false, zIndexOffset: 2000, icon: L.divIcon({ className: 'mk me', html: '' }) }).addTo(map).bindTooltip('');
+  meMk.setLatLng(p).setTooltipContent(live ? T`Du bist hier (GPS${g.sats ? ', ' + T`${g.sats} Satelliten` : ''})` : T`Eigener Standort`);
+  if (sig !== meSig) {
+    meSig = sig; const at = -(Date.now() % 8000) / 1000, d = arrow ? '<path d="M0 -19L14 15L0 8L-14 15Z"' : '<circle r="9"';
+    meMk.setIcon(L.divIcon({ className: 'mk me', iconSize: [52, 52], iconAnchor: [26, 26], html: `<svg width="52" height="52" viewBox="-26 -26 52 52"><circle class="h" r="24" style="animation-delay:${at}s"/><g>${d} class="c" style="animation-delay:${at}s"/>${d} class="r"/></g></svg>` }));
+  }
+  const e = meMk.getElement(); e.classList.toggle('wait', S.link !== 'da');
+  if (arrow) $('g', e).setAttribute('transform', `rotate(${g.course})`);
+}
+/** Paket gehoert: kurz rot, hoechstens zweimal je Sekunde */
+function blink() {
+  const now = Date.now(), e = meMk?.getElement(); if (!e || now - hitT < 500) return;
+  hitT = now; e.classList.add('hit'); setTimeout(() => e.classList.remove('hit'), 90);
+}
+$('#fol').onchange = () => { if (here()) map.panTo(here()); };
+map.on('dragstart', () => { $('#fol').checked = false; });
+
+// ---------------------------------------------------------------- Kreuzungsplan aus MAPEM
+let oldPlans = [], oldT = 0;
+const PLAN = new Map(), planBusy = new Set();
+const LIT = { rot: '#ff3b30', rotgelb: '#ff8a1a', gelb: '#ffc21a', blinkt: '#ffc21a', gruen: '#1fd169' };
+const LANE = { vehicle: ['#4a5661', T`Fahrspur`], bikeLane: ['#96502d', T`Radweg`], crosswalk: ['#f4f6f7', T`Schutzweg`], sidewalk: ['#9aa5ad', T`Gehweg`], trackedVehicle: ['#7a4fd0', T`Gleis`], parking: ['#5b6b3a', T`Parkspur`], median: ['#7b8790', T`Mittelstreifen`], striping: ['#7b8790', T`Markierung`] };
+async function loadPlan(key, rev) {
+  if (planBusy.has(key)) return; planBusy.add(key);
+  try { const p = await api('map', { key }); p.stamp = rev; p.by = new Map(p.lanes.map(l => [l.id, l])); PLAN.set(key, p); drawLive(); if (picked === key) side(true); } catch { }
+  setTimeout(() => planBusy.delete(key), 3000);
+}
+const M = 111320, bear = (a, b) => (Math.atan2((b[1] - a[1]) * Math.cos(a[0] * Math.PI / 180), b[0] - a[0]) * 180 / Math.PI + 360) % 360;
+const move = (p, deg, m) => [p[0] + Math.cos(deg * Math.PI / 180) * m / M, p[1] + Math.sin(deg * Math.PI / 180) * m / M / Math.cos(p[0] * Math.PI / 180)];
+/** Abbiegerichtung aus der Lage der beiden Spuren */
+function turn(l, to) {
+  if (!to || l.geo.length < 2 || to.geo.length < 2) return '';
+  const d = (bear(to.geo[0], to.geo[1]) - bear(l.geo[1], l.geo[0]) + 540) % 360 - 180;
+  return Math.abs(d) < 35 ? T`geradeaus` : Math.abs(d) > 155 ? T`wenden` : d > 0 ? T`rechts` : T`links`;
+}
+function laneTable(p, light) {
+  const rows = p.lanes.filter(l => l.in && l.groups.length).map(l => l.groups.map(g => {
+    const s = light?.groups[g], dir = l.type === 'crosswalk' ? '' : [...new Set(l.conn.filter(c => c[1] === g).map(c => turn(l, p.by.get(c[0]))).filter(Boolean))].join(', ');
+    return `<tr><td>${l.id}</td><td>${esc(l.type === 'vehicle' ? dir || LANE.vehicle[1] : [LANE[l.type]?.[1] || l.type, dir].filter(Boolean).join(', '))}</td><td>${g}</td><td><span class="st"><i class="dot" style="background:${LIT[s?.s] || '#8d979e'}"></i>${s ? WORD[s.s] + (s.rest != null ? ` ${s.rest} s` : '') : '–'}</span></td></tr>`; }).join('')).join('');
+  return rows && `<div class="sect"><h2>${T`Fahrspuren`}</h2><table class="lanes"><thead><tr><th>${T`Spur-Nr.`}</th><th>${T`Richtung`}</th><th>${T`Gruppe`}</th><th>${T`Ampel`}</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+/** Weg ueber die Kreuzung, von der Haltelinie der einen zum Anfang der anderen Spur */
+function curve(l, t) {
+  const a = l.geo[0], e = t.geo[0], n = L.latLng(a).distanceTo(e) * .42, a2 = move(a, bear(l.geo[1], a), n), e2 = move(e, bear(t.geo[1], e), n), pts = [];
+  for (let i = 0; i <= 16; i++) { const u = i / 16, v = 1 - u, k = [v * v * v, 3 * v * v * u, 3 * v * u * u, u * u * u]; pts.push([0, 1].map(j => k[0] * a[j] + k[1] * a2[j] + k[2] * e2[j] + k[3] * e[j])); }
+  return pts;
+}
+/** Lagebild fuer die rechte Spalte: Kreuzung im Massstab, Norden oben, mit Lichtzeichen und Restzeit */
+function lage(p, light) {
+  const ls = p.lanes.filter(l => l.geo.length > 1), gs = light?.groups || {}; if (!ls.length) return '';
+  const kx = M * Math.cos(p.lat * Math.PI / 180), xy = q => [(q[1] - p.lon) * kx, (p.lat - q[0]) * M], first = ls.flatMap(l => l.type === 'crosswalk' ? l.geo : [l.geo[0]]).map(xy);
+  const mm = i => [Math.min(...first.map(q => q[i])), Math.max(...first.map(q => q[i]))], [x0, x1] = mm(0), [y0, y1] = mm(1), PAD = 20;
+  const w = Math.min(160, Math.max(44, x1 - x0 + 2 * PAD, (y1 - y0 + 2 * PAD) * 1.12)), h = w / 1.12, u = w / 360, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;      // u: Meter je Bildpunkt
+  const f = v => v.toFixed(2), path = pts => 'M' + pts.map(q => xy(q).map(f).join(' ')).join('L'), line = (d, c, b, x = '') => `<path d="${d}" fill="none" stroke="${c}" stroke-width="${f(b)}" ${x}/>`;
+  const col = g => LIT[gs[g]?.s] || '#8d979e', W = p.width > 1 && p.width < 8 ? p.width : 3.2, wd = l => l.type === 'crosswalk' ? 3.5 : l.type === 'bikeLane' || l.type === 'sidewalk' ? Math.min(W, 1.8) : W;
+  let o = '';
+  for (const l of ls) if (l.type !== 'crosswalk') o += line(path(l.geo), '#fff', wd(l) + 2 * u, 'opacity=".9"');
+  for (const l of ls) o += l.type === 'crosswalk' ? line(path(l.geo), '#6b757c', 3.5 + 2 * u) + line(path(l.geo), '#fff', 3.5, 'stroke-dasharray=".55 .55"') : line(path(l.geo), (LANE[l.type] || LANE.vehicle)[0], wd(l), l.out && !l.in ? 'opacity=".55"' : '');
+  const ways = ls.flatMap(l => l.type === 'crosswalk' ? [] : l.conn.map(([to, g]) => [l, p.by.get(to), g])).filter(([l, t]) => t && t !== l && t.geo.length > 1).sort((a, b) => (gs[a[2]]?.s === 'gruen') - (gs[b[2]]?.s === 'gruen'));
+  for (const [l, t, g] of ways) {
+    const pts = curve(l, t), go = gs[g]?.s === 'gruen', [x, y] = xy(pts[16]);
+    o += line(path(pts), '#17212b', (go ? 5.5 : 3) * u, 'opacity=".45"') + line(path(pts), col(g), (go ? 3.5 : 1.6) * u, go ? '' : 'opacity=".75"');
+    if (go) o += `<path d="M0 ${f(-8 * u)}L${f(6 * u)} ${f(4 * u)}H${f(-6 * u)}Z" fill="${col(g)}" stroke="#17212b" stroke-width="${f(u)}" transform="translate(${f(x)} ${f(y)}) rotate(${f(bear(pts[15], pts[16]))})"/>`;
+  }
+  const seen = new Map(), near = d => d * u; let tags = '';
+  for (const l of ls) if (l.in && l.groups.length) {
+    const d = bear(l.geo[0], l.geo[1]), n = l.groups.length, sec = g => gs[g] ? gs[g].rest ?? '–' : '';
+    if (l.type === 'crosswalk') { if (gs[l.groups[0]]) for (const e of [l.geo[0], l.geo.at(-1)]) { const [x, y] = xy(e); tags += `<circle cx="${f(x)}" cy="${f(y)}" r="${f(9 * u)}" fill="${col(l.groups[0])}" stroke="#17212b" stroke-width="${f(1.2 * u)}"/><text x="${f(x)}" y="${f(y)}" font-size="${f(10.5 * u)}" fill="#17212b">${sec(l.groups[0])}</text>`; } continue; }
+    const half = wd(l) / 2, at = m => move(l.geo[0], d + 90, m);
+    o += line(path([at(half), at(-half)]), '#17212b', 7 * u);
+    l.groups.forEach((g, i) => {
+      o += line(path([at(half - 2 * half * i / n), at(half - 2 * half * (i + 1) / n)]), col(g), 4.5 * u);
+      const arm = Math.round(d / 30) % 12, k = arm + '|' + g; if (seen.has(k)) return;
+      if (!gs[g]) return;
+      const row = [...seen.values()].filter(a => a === arm).length; seen.set(k, arm);
+      const [x, y] = xy(move(l.geo[0], d, near(18 + row * (Math.abs(Math.cos(d * Math.PI / 180)) > .7 ? 33 : 40))));
+      tags += `<g transform="translate(${f(x)} ${f(y)}) scale(${f(u * 100)}e-2)"><rect x="-19" y="-10.5" width="38" height="21" rx="6" fill="${col(g)}" stroke="#17212b" stroke-width="1.3"/><text font-size="13" fill="#17212b">${sec(g)}${gs[g]?.rest != null ? ' s' : ''}</text></g>`;
+    });
+  }
+  let cars = '';                                          // wer gerade hier unterwegs ist
+  const put = (q, deg, fill) => { const [x, y] = xy(q); if (Math.abs(x - cx) < w / 2 && Math.abs(y - cy) < h / 2) cars += `<path d="M0 -10L7.5 8L0 4L-7.5 8Z" fill="${fill}" stroke="#fff" stroke-width="1.5" transform="translate(${f(x)} ${f(y)}) scale(${f(u * 100)}e-2) rotate(${deg})"/>`; };
+  for (const c of S.live) if (c.fresh && c.heading != null) put([c.lat, c.lon], c.heading, color(c));
+  if (meArrow()) put(here(), S.gps.course, '#10c0c4');
+  return `<svg ${light ? '' : 'opacity=".6"'} viewBox="${f(cx - w / 2)} ${f(cy - h / 2)} ${f(w)} ${f(h)}" role="img" aria-label="${T`Lagebild der Kreuzung`}">${o}${cars}${tags}<g transform="translate(${f(cx + w / 2 - 16 * u)} ${f(cy - h / 2 + 20 * u)}) scale(${f(u * 100)}e-2)" fill="var(--fg)"><path d="M0 -14L5 -3H-5Z"/><text y="5" font-size="12">N</text></g></svg>`;
+}
+function drawPlans() {
+  lay.stop.clearLayers();
+  const z = map.getZoom(); if (z < 17) return;
+  const b = map.getBounds().pad(.3), cs = S.live.filter(c => c.plan);
+  if (Date.now() - oldT > 30000) { oldT = Date.now(); api('plans').then(x => { oldPlans = x; drawPlans(); }).catch(() => { }); }
+  const have = new Set(cs.map(c => c.key)); cs.unshift(...oldPlans.filter(c => !have.has(c.key)));          // auch Ampeln, die laengst verstummt sind
+  for (const c of cs) {
+    if (c.lat == null || !b.contains([c.lat, c.lon])) continue;
+    const p = PLAN.get(c.key); if (!p || p.stamp !== c.plan) loadPlan(c.key, c.plan);
+    if (p) drawPlan(p, c.light?.groups || {}, z, !c.light);
+  }
+}
+function drawPlan(p, groups, z, old) {
+  const px = 1 / (156543.034 * Math.cos(p.lat * Math.PI / 180) / 2 ** z), W = p.width > 1 && p.width < 8 ? p.width : 3.2, add = x => { if (old) x.options.opacity = (x.options.opacity ?? 1) * .5, x.options.fillOpacity != null && (x.options.fillOpacity *= .5); return x.addTo(lay.stop); };
+  const quiet = { interactive: false, lineCap: 'butt' }, col = g => LIT[groups[g]?.s] || '#8d979e';
+  const w = l => (l.type === 'crosswalk' ? 3.5 : l.type === 'bikeLane' || l.type === 'sidewalk' ? Math.min(W, 1.8) : W) * px, lines = p.lanes.filter(l => l.geo.length > 1);
+  for (const l of lines) if (l.type !== 'crosswalk') add(L.polyline(l.geo, { ...quiet, color: '#fff', weight: w(l) + 2, opacity: .9 }));
+  for (const l of lines) {
+    if (l.type === 'crosswalk') { add(L.polyline(l.geo, { ...quiet, color: '#17212b', weight: w(l) + 2, opacity: .55 })); add(L.polyline(l.geo, { ...quiet, color: '#fff', weight: w(l), dashArray: [.5 * px, .5 * px] })); }
+    else add(L.polyline(l.geo, { lineCap: 'butt', color: (LANE[l.type] || LANE.vehicle)[0], weight: w(l), opacity: l.out && !l.in ? .6 : .92 })).bindTooltip(`${T`Spur ${l.id}`}, ${(LANE[l.type] || [0, l.type])[1]}${l.in ? '' : ', ' + T`Ausfahrt`}${old ? ' (' + T`derzeit nicht zu hören` + ')' : ''}`, { sticky: true }).on('click', () => pick(p.key));
+  }
+  for (const l of lines) {                                          // Verbindungen ueber die Kreuzung
+    if (l.type === 'crosswalk') continue;
+    for (const [to, g] of [...l.conn].sort((a, b) => (groups[a[1]]?.s === 'gruen') - (groups[b[1]]?.s === 'gruen'))) {
+      const t = p.by.get(to); if (!t || t.geo.length < 2 || t === l) continue;
+      const pts = curve(l, t), e = pts[16];
+      const go = groups[g]?.s === 'gruen', dir = bear(pts[15], pts[16]), size = Math.max(1.2, 7 / px);
+      add(L.polyline(pts, { interactive: false, color: '#17212b', weight: go ? 6 : 4, opacity: .5 }));
+      add(L.polyline(pts, { interactive: false, color: col(g), weight: go ? 4 : 2, opacity: go ? 1 : .8 }));
+      add(L.polygon([move(e, dir, size * .6), move(e, dir + 135, size), move(e, dir - 135, size)], { interactive: false, stroke: true, color: '#17212b', weight: 1, fillColor: col(g), fillOpacity: 1 }));
+    }
+  }
+  for (const l of lines) if (l.in && l.groups.length) {               // Haltelinien, bei mehreren Gruppen geteilt
+    const d = bear(l.geo[0], l.geo[1]);
+    if (l.type === 'crosswalk') { for (const e of [l.geo[0], l.geo.at(-1)]) add(L.circleMarker(e, { interactive: false, radius: Math.max(4, .7 * px), color: '#17212b', weight: 1.5, fillColor: col(l.groups[0]), fillOpacity: 1 })); continue; }
+    const half = w(l) / px / 2, n = l.groups.length;
+    add(L.polyline([move(l.geo[0], d + 90, half), move(l.geo[0], d - 90, half)], { ...quiet, color: '#17212b', weight: Math.max(8, 1.3 * px) }));
+    l.groups.forEach((g, i) => { const s = groups[g]; add(L.polyline([half - 2 * half * i / n, half - 2 * half * (i + 1) / n].map(m => move(l.geo[0], d + 90, m)), { lineCap: 'butt', color: col(g), weight: Math.max(5, .9 * px) })).bindTooltip(T`Signalgruppe ${g}: ${s ? WORD[s.s] : T`unbekannt`}`); });
+  }
+  if (z >= 19) for (const l of lines) if (l.in && l.groups.length && l.type !== 'crosswalk')
+    add(L.marker(move(l.geo[0], bear(l.geo[0], l.geo[1]), 5 + l.id % 2 * 4), { interactive: false, keyboard: false, icon: L.divIcon({ className: 'ln', iconSize: [0, 0], html: `<span>${l.id}</span>` }) }));
+}
+map.on('zoomend', () => drawLive());
+
+// ---------------------------------------------------------------- Reichweite als Heatmap
+const RAMP = [[70, 50, 126], [39, 127, 142], [74, 193, 109], [253, 231, 37]], WEAK = -95, STRONG = -55;
+let cov = null, covAll = false, covBusy = 0;
+const Heat = L.Layer.extend({
+  onAdd(m) { this.c = L.DomUtil.create('canvas', 'leaflet-zoom-hide', m.getPanes().overlayPane); this.c.style.pointerEvents = 'none'; m.on('moveend zoomend resize', this.draw, this); this.draw(); },
+  onRemove(m) { this.c.remove(); m.off('moveend zoomend resize', this.draw, this); },
+  draw() {
+    const s = map.getSize(); if (!cov || !s.x || !s.y) return;
+    const  q = 4, w = Math.ceil(s.x / q), h = Math.ceil(s.y / q), c = this.c, sum = new Float32Array(w * h), wt = new Float32Array(w * h);
+    L.DomUtil.setPosition(c, map.containerPointToLayerPoint([0, 0])); c.width = w; c.height = h; c.style.width = w * q + 'px'; c.style.height = h * q + 'px';
+    const mp = 156543.034 * Math.cos(map.getCenter().lat * Math.PI / 180) / 2 ** map.getZoom(), r = Math.min(60, Math.max(4, 26 / mp / q));
+    for (const [la, lo, mean, , n] of cov.cells) {
+      const p = map.latLngToContainerPoint([la, lo]), x = p.x / q, y = p.y / q; if (x < -r * 2 || y < -r * 2 || x > w + r * 2 || y > h + r * 2) continue;
+      const k = Math.min(1, .55 + n / 40);
+      for (let j = Math.max(0, Math.floor(y - 2 * r)); j < Math.min(h, y + 2 * r); j++) for (let i = Math.max(0, Math.floor(x - 2 * r)); i < Math.min(w, x + 2 * r); i++) {
+        const g = k * Math.exp(-((i - x) ** 2 + (j - y) ** 2) / (r * r)); sum[j * w + i] += g * mean; wt[j * w + i] += g;
+      }
+    }
+    const g = c.getContext('2d'), d = g.createImageData(w, h);
+    for (let i = 0; i < w * h; i++) if (wt[i] > .04) {
+      const v = Math.min(.9999, Math.max(0, (sum[i] / wt[i] - WEAK) / (STRONG - WEAK))) * 3, a = RAMP[v | 0], b = RAMP[(v | 0) + 1], f = v % 1;
+      for (let j = 0; j < 3; j++) d.data[i * 4 + j] = a[j] + (b[j] - a[j]) * f;
+      d.data[i * 4 + 3] = 200 * Math.min(1, wt[i] * 1.6);
+    }
+    g.putImageData(d, 0, 0);
+  }
+});
+const heat = new Heat();
+const loadCov = run(async () => {
+  if (!$('#cov').checked) return;
+  covBusy = Date.now(); cov = await api('coverage', { all: covAll });
+  if (!map.hasLayer(heat)) heat.addTo(map); else heat.draw();
+  lay.cov.clearLayers();
+  if (cov.ring && cov.here) cov.ring.forEach((m, i) => m && L.polygon([cov.here, ...[0, 3, 6, 9, 12, 15].map(d => move(cov.here, i * 15 + d, m))], { color: '#6d5bb5', weight: 1.5, opacity: .8, fillColor: '#6d5bb5', fillOpacity: .07, interactive: false }).addTo(lay.cov));
+  const f = cov.far, km = m => m < 1000 ? m + ' m' : dec(m / 1000) + ' km', el = $('#cov-p'); el.hidden = false;
+  el.innerHTML = `<b style="font-weight:500">${T`Mittlerer Pegel am Ort des Senders`}</b><div class="ramp"></div><div><span>${dbm(WEAK)}</span><span>${dbm(-75)}</span><span>${dbm(STRONG)}</span></div>
+  <p>${f ? T`Weiteste Verbindung: ${km(f.m)} bei ${dbm(f.best)}` : cov.cells.length ? T`Entfernungen erscheinen, sobald dein Standort bekannt ist.` : T`Noch keine Messwerte. Sie sammeln sich von selbst, während der Empfänger lauscht.`}</p>
+  <label class="check" style="min-height:32px"><input type="checkbox" id="cov-a" ${covAll ? 'checked' : ''}>${T`Alle Standorte zusammen`}</label>${WEB || S.mode !== 'normal' ? '' : `<button type="button" class="btn" id="cov-x" style="min-height:38px">${T`Messwerte löschen`}</button>`}`;
+  $('#cov-a').onchange = e => { covAll = e.target.checked; loadCov(); };
+  let sure; const x = $('#cov-x'); if (x) x.onclick = run(async () => { if (!sure) { sure = 1; x.textContent = T`Wirklich löschen?`; return; } await api('coverage_clear'); loadCov(); });
+});
+$('#cov').onchange = e => { if (e.target.checked) loadCov(); else { heat.remove(); lay.cov.clearLayers(); $('#cov-p').hidden = true; } drawLive(); };
 let filter = { groups: null, days: 0, older: 0, text: '' }, all = { rows: [], groups: [], n: 0 };
 const loadAll = run(async () => {
   all = await api('search', { limit: 3000, days: filter.days, older: filter.older, text: filter.text });
@@ -146,7 +323,7 @@ $('#tracks').onchange = drawLive;
 // ---------------------------------------------------------------- rechte Spalte
 const pick = run(async (key, go) => {
   detail = await api('contact', { key }); picked = key;
-  if (page() !== 'karte') location.hash = '#karte';
+  if (!WEB && page() !== 'karte') location.hash = '#karte';
   if (go && detail.lat != null) setTimeout(() => map.setView([detail.lat, detail.lon], Math.max(16, map.getZoom())), 60);
   drawLive(); side(true);
 });
@@ -156,14 +333,15 @@ function subline(c) {
   if (c.group === 'ampel') { const m = main(c); return m ? WORD[m.s] + (m.rest != null ? T`, noch ${m.rest} s` : '') : T`Zustand unbekannt`; }
   if (!c.fresh) return T`Länger als 5 min nicht gehört`;
   if (c.group === 'warnung') return T`Warnung`;
-  const d = S.home ? L.latLng(S.home).distanceTo([c.lat, c.lon]) : null;
+  const d = here() ? L.latLng(here()).distanceTo([c.lat, c.lon]) : null;
   return [c.speed == null ? null : c.speed < 2 ? T`steht` : c.speed + ' km/h', d == null ? null : d < 1000 ? T`${Math.round(d / 10) * 10} m entfernt` : T`${dec(d / 1000)} km entfernt`].filter(Boolean).join(', ') || tr(c.kind);
 }
 let sideKey = '';
 function side(force) {
   const el = $('#side');
-  if (page() !== 'karte') return;
+  if (!WEB && page() !== 'karte') return;
   const kind = detail ? 'd' + detail.key : mode;
+  const lg = $('#lage'), pl0 = lg && detail && PLAN.get(detail.key); if (pl0) lg.innerHTML = lage(pl0, live(detail)?.light);      // laeuft auch weiter, waehrend jemand schreibt
   if (!force && kind === sideKey && (el.contains(document.activeElement) && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName))) return;
   const top = kind === sideKey ? el.scrollTop : 0; sideKey = kind;
   if (detail) sideDetail(el); else if (mode === 'all') sideAll(el); else sideLive(el);
@@ -202,36 +380,42 @@ function sideDetail(el) {
   add(T`Begegnungen`, c.days === 1 ? T`${num(c.meets)} an 1 Tag` : T`${num(c.meets)} an ${num(c.days)} Tagen`); add(T`Pakete`, num(c.packets));
   add(T`Signal`, T`${dbm(u.rssi)}, bestes ${dbm(c.best)}`);
   if (c.track_m > 20) add(T`Spur`, `${Math.max(1, Math.round(c.track_s / 60))} min, ${c.track_m < 1000 ? Math.round(c.track_m) + ' m' : dec(c.track_m / 1000) + ' km'}`);
-  if (S.home && u.lat != null) { const d = L.latLng(S.home).distanceTo([u.lat, u.lon]); add(T`Entfernung`, d < 1000 ? Math.round(d) + ' m' : dec(d / 1000) + ' km'); }
+  if (here() && u.lat != null) { const d = L.latLng(here()).distanceTo([u.lat, u.lon]); add(T`Entfernung`, d < 1000 ? Math.round(d) + ' m' : dec(d / 1000) + ' km'); }
   if (c.group === 'ampel') { add(T`Kreuzungs-ID`, c.key.slice(2).replace('-', ' / ')); add(T`Bezeichnung`, x.kreuzung); add(T`Stations-ID`, x.station); }
   if (u.lat != null) add(T`Position`, T`${dec(u.lat, 5)} N, ${dec(u.lon, 5)} O`);
   add(T`Nachrichten`, c.msgs.map(tr).join(', '));
   if (x.strasse) add(T`Name aus`, 'OpenStreetMap');
-  const g = l?.light ? Object.entries(l.light.groups) : [];
+  const g = l?.light ? Object.entries(l.light.groups) : [], pl = PLAN.get(c.key);
+  if (c.plan && !pl) loadPlan(c.key, c.plan);
   el.innerHTML = `<div><button type="button" class="btn" id="back">${T`Zurück zur Liste`}</button></div>
   <div><h1>${esc(c.comment || tr(c.title))}</h1><p style="margin-top:5px;${u.fresh ? 'color:var(--good);font-weight:500' : 'color:var(--mut)'}">${u.fresh ? T`Aktuell` + (u.speed != null && u.group !== 'ampel' ? `, ${u.speed} km/h` : '') : T`Grau: derzeit nicht zu hören`}</p></div>
+  ${pl ? `<div id="lage">${lage(pl, l?.light)}</div>${l?.light ? '' : `<p class="muted" style="font-size:14px">${T`Die Lichtzeichen erscheinen, sobald die Ampel wieder zu hören ist.`}</p>`}` : ''}
+  ${c.plan ? `<div><button type="button" class="btn" id="plan">${T`Auf der Karte groß ansehen`}</button></div>` : ''}
+  ${pl ? laneTable(pl, l?.light) : c.group === 'ampel' && !c.plan ? `<p class="muted" style="font-size:14px">${T`Von dieser Kreuzung war noch kein Plan (MAPEM) zu hören. Bis dahin sind nur die Signalgruppen bekannt, nicht ihre Fahrspuren.`}</p>` : ''}
   <dl>${rows.join('')}</dl>
   <form id="cf" class="field"><label class="field">${T`Kommentar`}<textarea id="ct" rows="2" maxlength="300" placeholder="${T`z. B. Autobus der Linie 29A`}">${esc(c.comment)}</textarea></label><button class="btn">${T`Kommentar speichern`}</button></form>
   ${c.group === 'auto' ? `<p class="muted" style="font-size:14px">${T`Autos wechseln regelmäßig ihre Kennung. Der Kommentar gehört daher zu dieser einen Fahrt.`}</p>` : ''}
-  ${g.length ? `<div class="sect"><h2>${T`Signalgruppen`}</h2>${g.map(([k, v]) => `<label class="check"><input type="radio" name="sg" value="${k}" ${+k === l.light.main ? 'checked' : ''}>${lampSvg(v.s, 14, 34)}<span style="flex:1">${T`Gruppe ${k}: ${WORD[v.s]}`}</span><small>${v.rest != null ? v.rest + ' s' : ''}</small></label>`).join('')}<small>${T`Die gewählte Gruppe steht auf der Karte. Ab Zoomstufe 17 erscheinen alle Haltelinien.`}</small></div>` : ''}
+  ${g.length ? `<div class="sect"><h2>${T`Signalgruppen`}</h2>${g.map(([k, v]) => `<label class="check"><input type="radio" name="sg" value="${k}" ${+k === l.light.main ? 'checked' : ''}>${lampSvg(v.s, 14, 34)}<span style="flex:1">${T`Gruppe ${k}: ${WORD[v.s]}`}</span><small>${v.rest != null ? v.rest + ' s' : ''}</small></label>`).join('')}<small>${T`Die gewählte Gruppe steht auf der Karte. Ab Zoomstufe 17 erscheint der Plan der Kreuzung.`}</small></div>` : ''}
   ${c.all_ids.length ? `<div class="sect"><h2>${c.all_ids.length === 1 ? T`Eine Identität auf dieser Fahrt` : c.group === 'auto' ? T`${c.all_ids.length} Identitäten auf dieser Fahrt` : T`${c.all_ids.length} Identitäten`}</h2><ol class="ids">${c.all_ids.slice(0, 30).map(i => `<li><div><b style="font-weight:500">ID ${i.id}</b><small>${T`${clock(i.from)} bis ${clock(i.to)}`}</small></div><small>MAC ${esc(i.mac)}</small></li>`).join('')}</ol>${(x.wechsel || []).slice(-1).map(w => `<p style="font-size:14px">${T`Wechsel um ${clock(w.t, true)}: ${dec(w.pause)} s Pause, ${dec(w.abstand)} m Abweichung vom erwarteten Ort, gleiche Richtung und Maße.`}</p><button type="button" class="btn" id="split">${T`Zuordnung trennen`}</button>`).join('')}</div>` : ''}
   <button type="button" class="btn bad" id="del">${T`Eintrag löschen`}</button>`;
+  if (WEB) $$('#cf,#split,#del', el).forEach(e => e.remove());
+  const pb = $('#plan'); if (pb) pb.onclick = () => { const b = pl ? L.latLngBounds(pl.lanes.flatMap(x => x.geo.slice(0, 2))) : L.latLng(c.lat, c.lon).toBounds(60); map.fitBounds(b, { maxZoom: 20 }); };
   $('#back').onclick = () => { unpick(); side(true); if (mode === 'all') drawAll(); };
-  $('#cf').onsubmit = run(async e => { e.preventDefault(); await api('comment', { key: c.key, text: $('#ct').value }); toast(T`Kommentar gespeichert.`); await pick(c.key); if (mode === 'all') loadAll(); });
+  if (!WEB) $('#cf').onsubmit = run(async e => { e.preventDefault(); await api('comment', { key: c.key, text: $('#ct').value }); toast(T`Kommentar gespeichert.`); await pick(c.key); if (mode === 'all') loadAll(); });
   const sp = $('#split'); if (sp) sp.onclick = run(async () => { await api('split', { key: c.key }); toast(T`Getrennt. Beide Fahrzeuge stehen jetzt einzeln in der Liste.`); await pick(c.key); });
-  $$('input[name=sg]').forEach(r => r.onchange = run(() => api('main_light', { key: c.key, group: +r.value })));
-  let sure; $('#del').onclick = run(async e => { if (!sure) { sure = 1; e.target.textContent = T`Wirklich löschen?`; return; } await api('remove', { key: c.key }); unpick(); side(true); if (mode === 'all') loadAll(); });
+  $$('input[name=sg]').forEach(r => WEB ? r.disabled = true : r.onchange = run(() => api('main_light', { key: c.key, group: +r.value })));
+  let sure; if (!WEB) $('#del').onclick = run(async e => { if (!sure) { sure = 1; e.target.textContent = T`Wirklich löschen?`; return; } await api('remove', { key: c.key }); unpick(); side(true); if (mode === 'all') loadAll(); });
 }
 
 // ---------------------------------------------------------------- Seiten
-const page = () => (location.hash.slice(1).split('?')[0] || 'karte');
+const page = () => WEB ? 'karte' : (location.hash.slice(1).split('?')[0] || 'karte');
 const P = {};
 function show(html, grey) { const p = $('#page'); p.className = grey ? 'grey' : ''; p.innerHTML = html; p.scrollTop = 0; return p; }
 async function route() {
-  const n = page(); pageNo++;
+  const n = WEB ? 'karte' : page(); pageNo++;
   $$('nav a').forEach(a => { const on = a.hash.slice(1) === ({ import: 'kontakte', aufraeumen: 'kontakte', muster: 'statistik' }[n] || n); a.classList.toggle('on', on); on ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); });
   $('#page-karte').hidden = n !== 'karte'; $('#page').hidden = n === 'karte';
-  if (n === 'karte') { map.invalidateSize(); drawLive(); side(true); if (mode === 'all') loadAll(); }
+  if (n === 'karte') { map.invalidateSize(); if ($('#cov').checked) loadCov(); drawLive(); side(true); if (mode === 'all') loadAll(); }
   else await run(P[n] || P.kontakte)();
 }
 window.addEventListener('hashchange', route);
@@ -321,8 +505,8 @@ P.verbinden = async () => {
   show(`<div class="card"><div><h1>${T`Empfänger verbinden`}</h1><p style="margin-top:8px">${T`Der ESP32-C5 meldet sich über Bluetooth als „v2x probe“. Über die Buchse „USB“ geht es auch mit Kabel, dann hört er durchgehend. Mit Bluetooth wechselt er zwischen Lauschen und Übertragen und verpasst daher einen Teil.`}</p></div>
   <div id="v-now" class="box"></div><div id="v-l"><p class="muted">${T`Suche läuft …`}</p></div><div class="row"><button type="button" class="btn" id="v-s">${T`Neu suchen`}</button><button type="button" class="btn" id="v-off">${T`Verbindung trennen`}</button></div>
   <label class="check"><input type="checkbox" id="v-a" ${o.auto ? 'checked' : ''}>${T`Beim Start automatisch verbinden`}</label>
-  <div class="sect"><h2>${T`Weitergabe an OpenTrafficMap`}</h2><p>${T`Ein und aus mit dem Schalter oben rechts. Eine Anmeldung ist zum Senden nicht nötig.`}</p><div class="box" id="v-otm" role="status"></div><div class="row" id="v-nodeb" hidden><span>${T`Kennung deines Empfängers:`} <b id="v-node" style="user-select:all"></b></span><button type="button" class="btn" id="v-copy">${T`Kopieren`}</button></div><form id="v-nn" class="row" style="align-items:flex-end"><label class="field">${T`Node-Name (nur wenn vom Verein vergeben)`}<input type="text" id="v-nni" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${T`leer = Kennung`}" value="${esc(o.node_name)}"></label><button class="btn">${T`Speichern`}</button></form><p>${T`Dein Empfänger selbst erscheint dort erst auf der Karte, wenn der Verein ihn freigeschaltet hat. Schicke ihm dafür die Kennung per E-Mail an die Adresse im Impressum von wiki.opentrafficmap.org. Mit den Zugangsdaten, die du bekommst, kannst du dort „Show on map“ einschalten, Koordinaten eintragen und deine angekommenen Nachrichten ansehen.`}</p></div>
-  <div class="sect"><h2>${T`Eigener Standort`}</h2><p>${T`Der Empfänger hat kein GPS. Mit einem Standort zeigt das Programm Entfernungen. Er bleibt auf diesem Rechner.`}</p><div class="row"><button type="button" class="btn" id="v-h">${T`Auf der Karte wählen`}</button>${o.home ? `<button type="button" class="btn" id="v-hx">${T`Standort löschen`}</button>` : ''}</div></div>
+  <div class="sect"><h2>${T`Weitergabe an OpenTrafficMap`}</h2><p>${T`Ein und aus mit dem Schalter oben rechts. Eine Anmeldung ist zum Senden nicht nötig.`}</p><div class="box" id="v-otm" role="status"></div><div class="row" id="v-nodeb" hidden><span>${T`Kennung deines Empfängers:`} <b id="v-node" style="user-select:all"></b></span><button type="button" class="btn" id="v-copy">${T`Kopieren`}</button></div><form id="v-nn" class="row" style="align-items:flex-end"><label class="field">${T`Node-Name (nur wenn vom Verein vergeben)`}<input type="text" id="v-nni" maxlength="40" autocomplete="off" spellcheck="false" placeholder="${T`leer = Kennung`}" value="${esc(o.node_name)}"></label><button class="btn">${T`Speichern`}</button></form><p>${T`Dein Empfänger selbst erscheint dort erst auf der Karte, wenn der Verein ihn freigeschaltet hat. Schicke ihm dafür die Kennung per E-Mail an die Adresse im Impressum von wiki.opentrafficmap.org. Mit den Zugangsdaten, die du bekommst, kannst du dort „Show on map“ einschalten, Koordinaten eintragen und deine angekommenen Nachrichten ansehen.`}</p>
+  <label class="check"><input type="checkbox" id="v-pos" ${o.otm_pos ? 'checked' : ''}>${T`Eigene Position mitsenden`}</label><p class="muted" style="font-size:14px">${T`Die Koordinaten gehen dann als Zusatz zu den Angaben über deinen Empfänger mit, bei GPS auch unterwegs. OpenTrafficMap beschreibt dafür kein eigenes Feld. Ob die Angabe dort ausgewertet wird, weiß nur der Verein. Sicher wirken die Koordinaten, die du im Portal einträgst.`}</p><div class="row"><button type="button" class="btn" id="v-poc">${T`Koordinaten kopieren`}</button><a class="btn" href="#einstellungen">${T`Standort und GPS einstellen`}</a></div></div>
   <div class="sect"><h2>${T`Leuchte am Modul`}</h2><p>${T`Grün bis Türkis heißt verbunden, Blau heißt wartet, kurz Rot heißt Paket empfangen.`}</p><div class="row" id="v-led"><button type="button" class="btn" data-k="1">${T`Farbprobe`}</button><button type="button" class="btn" data-k="0">${T`Ausschalten`}</button></div><div class="box" id="v-ledm" role="status" hidden></div><label class="field" style="max-width:360px">${T`Helligkeit im Betrieb`}<input type="range" id="v-hell" min="1" max="100" value="25"></label><p class="muted" id="v-ledt"></p></div>
   <div class="sect"><h2>${T`Firmware aufspielen`}</h2><p>${T`Einmal nötig, bevor der ESP32-C5 empfangen kann. Stecke ihn per USB-Kabel an. Was vorher auf dem Gerät war, wird überschrieben.`}</p><div id="v-f"></div></div></div>`, true);
   const now = () => { const e = $('#v-now'); if (e) e.innerHTML = `<span class="st"><i class="dot ${S.link}"></i>${S.fw ? T`${esc(tr(S.link_text))}, Firmware ${esc(S.fw)}` : esc(tr(S.link_text))}</span>`;
@@ -354,11 +538,11 @@ P.verbinden = async () => {
   }));
   $('#v-hell').onchange = run(async e => { await api('led', { level: +e.target.value }); e.target.blur(); });
   $('#v-nn').onsubmit = run(async e => { e.preventDefault(); const v = $('#v-nni').value.trim(); await api('node_name', { name: v }); toast(v ? T`Gesendet wird jetzt als „${v}“.` : T`Gesendet wird jetzt mit der Kennung.`); });
+  $('#v-pos').onchange = run(async e => { if (e.target.checked && !here()) { e.target.checked = false; throw new Error(T`Dafür zuerst den Standort oder GPS einstellen.`); } await api('settings', { otm_pos: e.target.checked }); });
+  $('#v-poc').onclick = run(async () => { const p = here(); if (!p) throw new Error(T`Dafür zuerst den Standort oder GPS einstellen.`); const t = p.map(x => x.toFixed(6)).join(', '); try { await navigator.clipboard.writeText(t); toast(T`Kopiert: ${t}`); } catch { toast(t); } });
   $('#v-copy').onclick = run(async () => { try { await navigator.clipboard.writeText(S.node); toast(T`Kennung kopiert.`); } catch { getSelection().selectAllChildren($('#v-node')); toast(T`Markiert. Mit Strg+C kopieren.`); } });
   $('#v-s').onclick = scan; $('#v-off').onclick = run(() => api('disconnect'));
   $('#v-a').onchange = run(e => api('settings', { auto: e.target.checked }));
-  $('#v-h').onclick = () => { unpick(); location.hash = '#karte'; const h = $('#maphint'); h.textContent = T`Klicke auf deinen Standort`; h.hidden = false; map.once('click', run(async e => { h.hidden = true; await api('settings', { home: [e.latlng.lat, e.latlng.lng] }); S.home = [e.latlng.lat, e.latlng.lng]; drawHome(); toast(T`Standort gesetzt.`); })); };
-  const hx = $('#v-hx'); if (hx) hx.onclick = run(async () => { await api('settings', { home: null }); S.home = null; drawHome(); hx.remove(); });
   flashUi(o.ports);
   if (S.mode === 'normal' && S.link !== 'da') scan(); else $('#v-l').innerHTML = '';
 };
@@ -366,12 +550,34 @@ P.info = async () => {
   const o = await api('options');
   show(`<div class="charts" style="max-width:1040px;margin:16px auto"><section style="flex:1 1 320px;display:flex;flex-direction:column;gap:14px"><img src="icon.svg" width="88" height="88" alt=""><h1 style="font-size:34px">wuff's v2x probe</h1><p style="font-size:17px">${T`Version ${esc(o.version)}`}<br>© 2026 Christian Wolf</p><p>${T`Projekt auf GitHub`}: <a href="https://github.com/wwwuff/v2x-probe" target="_blank" rel="noopener">github.com/wwwuff/v2x-probe</a><br>${T`Weitere Projekte`}: <a href="https://github.com/wwwuff" target="_blank" rel="noopener">github.com/wwwuff</a></p><p>${T`Zeigt, was Ampeln, Straßenbahnen und Autos in der Umgebung auf 5,9 GHz aussenden. Das Programm empfängt nur und sendet nichts auf diesem Band.`}</p><div class="row"><button type="button" class="btn" id="n-f">${T`Ordner mit den Dateien öffnen`}</button></div><p class="muted" style="font-size:14px;overflow-wrap:anywhere">${esc(o.folder)}</p></section>
   <section style="flex:1 1 460px;display:flex;flex-direction:column;gap:16px"><h2>${T`Quelloffen`}</h2><dl><dt>${T`Lizenz`}</dt><dd>${T`GPL-3.0 oder neuer, ohne Gewähr`}</dd><dt>${T`Kartendaten`}</dt><dd>${T`© OpenStreetMap-Mitwirkende, ODbL`}</dd><dt>${T`Karte`}</dt><dd>Leaflet (BSD-2-Clause)</dd><dt>${T`Dekoder`}</dt><dd>${T`pycrate (LGPL-2.1), Nachrichten nach ETSI`}</dd><dt>${T`Aufspielen`}</dt><dd>${T`esptool von Espressif (GPL-2.0 oder neuer)`}</dd><dt>${T`Vorarbeit`}</dt><dd>${T`OpenTrafficMap hat gezeigt, wie der ESP32-C5 auf 802.11p hört`}</dd></dl>
-  <h2>${T`Was wohin geht`}</h2><p>${T`Kontakte, Kommentare und eigener Standort bleiben in Dateien auf diesem Rechner. Ins Netz geht nur:`}</p><dl><dt>${T`Kartenbilder`}</dt><dd>${T`vom Server von OpenStreetMap, je nach Ausschnitt`}</dd><dt>${T`Straßennamen`}</dt><dd>${T`Position von Ampeln und festen Sendern an OpenStreetMap, nie von Fahrzeugen`}</dd><dt>OpenTrafficMap</dt><dd>${T`nur bei eingeschaltetem Schalter: die empfangenen Pakete und die Kennung des Empfängers`}</dd></dl>
-  <h2>${T`Einstellungen`}</h2><div><label class="field" style="max-width:300px;margin-bottom:12px">Sprache / Language / Langue<select id="n-l"><option value="system">${T`Wie Ubuntu eingestellt`}</option><option value="de" lang="de">Deutsch</option><option value="en" lang="en">English</option><option value="fr" lang="fr">Français</option></select></label><label class="field" style="max-width:300px;margin-bottom:8px">${T`Design`}<select id="n-d"><option value="system">${T`Wie Ubuntu eingestellt`}</option><option value="hell">${T`Hell`}</option><option value="dunkel">${T`Dunkel`}</option></select></label><label class="check"><input type="checkbox" data-s="names" ${o.names ? 'checked' : ''}>${T`Straßennamen für Ampeln nachschlagen`}</label><label class="check"><input type="checkbox" data-s="record" ${o.record ? 'checked' : ''}>${T`Alle Pakete zusätzlich als Mitschnitt (.pcap) speichern`}</label></div></section></div>`);
+  <h2>${T`Was wohin geht`}</h2><p>${T`Kontakte, Kommentare und eigener Standort bleiben in Dateien auf diesem Rechner. Ins Netz geht nur:`}</p><dl><dt>${T`Kartenbilder`}</dt><dd>${T`vom Server von OpenStreetMap, je nach Ausschnitt`}</dd><dt>${T`Straßennamen`}</dt><dd>${T`Position von Ampeln und festen Sendern an OpenStreetMap, nie von Fahrzeugen`}</dd><dt>OpenTrafficMap</dt><dd>${T`nur bei eingeschaltetem Schalter: die empfangenen Pakete und die Kennung des Empfängers, auf Wunsch auch deine Position`}</dd></dl></section></div>`);
+  $('#n-f').onclick = run(() => api('open_folder'));
+};
+P.einstellungen = async () => {
+  const me = pageNo, o = await api('options'), sys = o.windows ? T`Wie Windows eingestellt` : T`Wie Ubuntu eingestellt`, known = ['', 'auto', 'gpsd', ...o.serial.map(p => p.port)].includes(o.gps);
+  show(`<div class="card"><h1>${T`Einstellungen`}</h1>
+  <div class="sect"><h2>${T`Eigener Standort und GPS`}</h2><p>${T`Mit einem Standort zeigt das Programm dich auf der Karte, die Entfernungen und deine Reichweite. Er bleibt auf diesem Rechner, außer du gibst ihn ausdrücklich weiter.`}</p>
+  <label class="field" style="max-width:440px">${T`GPS-Empfänger`}<select id="g-s"><option value="">${T`Kein GPS, Standort von Hand`}</option><option value="auto">${T`Automatisch suchen`}</option>${o.windows ? '' : '<option value="gpsd">gpsd</option>'}${o.serial.map(p => `<option value="${esc(p.port)}">${esc(p.name)} (${esc(p.port)})</option>`).join('')}<option value="net">${T`Über das Netzwerk (NMEA)`}</option></select></label>
+  <form id="g-n" class="row" style="align-items:flex-end" hidden><label class="field">${T`Adresse und Port, zum Beispiel vom Handy`}<input type="text" id="g-a" placeholder="192.168.0.20:10110" maxlength="80" spellcheck="false" value="${known ? '' : esc(o.gps)}"></label><button class="btn">${T`Verbinden`}</button></form>
+  <div class="box" id="g-t" role="status"></div><div class="row"><button type="button" class="btn" id="v-h">${T`Standort auf der Karte wählen`}</button>${o.home ? `<button type="button" class="btn" id="v-hx">${T`Standort löschen`}</button>` : ''}</div></div>
+  <div class="sect"><h2>${T`Webseite im Netzwerk`}</h2><p>${T`Zeigt die Karte mit aktuellen und früheren Kontakten in jedem Browser, zum Beispiel am Handy. Dort lässt sich nur schauen, nichts ändern.`}</p>
+  <form id="w-f" class="row" style="align-items:flex-end"><label class="field">${T`Port`}<input type="number" id="w-p" min="1" max="65535" value="${o.web_port}" style="width:120px"></label><button class="btn ${o.web ? '' : 'pri'}" id="w-b">${o.web ? T`Webseite ausschalten` : T`Webseite einschalten`}</button></form><div class="box" id="w-t" role="status"></div>
+  <label class="check"><input type="checkbox" data-s="web_home" ${o.web_home ? 'checked' : ''}>${T`Eigenen Standort und Reichweite auf der Webseite zeigen`}</label><label class="check"><input type="checkbox" data-s="web_comments" ${o.web_comments ? 'checked' : ''}>${T`Kommentare auf der Webseite zeigen`}</label>
+  <p class="muted" style="font-size:14px">${T`Die Seite hat kein Passwort und ist unverschlüsselt. Im Heimnetz ist das üblich. Bevor du den Port am Router ins Internet freigibst: Auch ohne deinen Standort verraten die Ampeln in Reichweite ungefähr, wo du bist.`}</p></div>
+  <div class="sect"><h2>${T`Aussehen und Sprache`}</h2><label class="field" style="max-width:300px">Sprache / Language / Langue<select id="n-l"><option value="system">${sys}</option><option value="de" lang="de">Deutsch</option><option value="en" lang="en">English</option><option value="fr" lang="fr">Français</option></select></label><label class="field" style="max-width:300px;margin-top:8px">${T`Design`}<select id="n-d"><option value="system">${sys}</option><option value="hell">${T`Hell`}</option><option value="dunkel">${T`Dunkel`}</option></select></label></div>
+  <div class="sect"><h2>${T`Daten`}</h2><label class="check"><input type="checkbox" data-s="names" ${o.names ? 'checked' : ''}>${T`Straßennamen für Ampeln nachschlagen`}</label><label class="check"><input type="checkbox" data-s="record" ${o.record ? 'checked' : ''}>${T`Alle Pakete zusätzlich als Mitschnitt (.pcap) speichern`}</label></div></div>`, true);
   $('#n-l').value = o.lang; $('#n-l').onchange = run(async e => { await api('settings', { lang: e.target.value }); location.reload(); });
   $('#n-d').value = o.design; $('#n-d').onchange = run(async e => { await api('settings', { design: e.target.value }); setTimeout(poll, 150); });
-  $('#n-f').onclick = run(() => api('open_folder'));
   $$('[data-s]').forEach(i => i.onchange = run(() => api('settings', { [i.dataset.s]: i.checked })));
+  const gs = $('#g-s'); gs.value = known ? o.gps : 'net'; $('#g-n').hidden = known;
+  gs.onchange = run(async () => { $('#g-n').hidden = gs.value !== 'net'; if (gs.value !== 'net') await api('settings', { gps: gs.value }); else $('#g-a').focus(); await poll(); });
+  $('#g-n').onsubmit = run(async e => { e.preventDefault(); await api('settings', { gps: $('#g-a').value.trim() }); await poll(); });
+  const web = u => { $('#w-t').innerHTML = u.web_urls.length ? T`Läuft. Adresse für andere Geräte im selben Netz: ${u.web_urls.map(x => `<a href="${esc(x)}" target="_blank" rel="noopener" style="user-select:all">${esc(x)}</a>`).join(', ')}` : esc(tr(u.web_text)); }; web(o);
+  $('#w-f').onsubmit = run(async e => { e.preventDefault(); try { await api('settings', { web: !o.web, web_port: +$('#w-p').value }); } finally { if (me === pageNo) await P.einstellungen(); } });
+  $('#w-p').onchange = run(async e => { if (o.web) { try { await api('settings', { web_port: +e.target.value }); } finally { web(await api('options')); } } });
+  P.einstellungen.tick = () => { const g = S.gps, e = $('#g-t'); if (!e || !g) return; e.textContent = g.lat != null ? T`${tr(g.text)}: ${dec(g.lat, 5)} N, ${dec(g.lon, 5)} O${g.sats ? ', ' + T`${g.sats} Satelliten` : ''}` : g.state === 'aus' ? S.home ? T`Standort von Hand: ${dec(S.home[0], 5)} N, ${dec(S.home[1], 5)} O` : T`Noch kein Standort gesetzt.` : tr(g.text); }; P.einstellungen.tick();
+  $('#v-h').onclick = () => { unpick(); location.hash = '#karte'; const h = $('#maphint'); h.textContent = T`Klicke auf deinen Standort`; h.hidden = false; map.once('click', run(async e => { h.hidden = true; await api('settings', { home: [e.latlng.lat, e.latlng.lng] }); S.home = [e.latlng.lat, e.latlng.lng]; drawHome(); toast(T`Standort gesetzt.`); })); };
+  const hx = $('#v-hx'); if (hx) hx.onclick = run(async () => { await api('settings', { home: null }); S.home = null; drawHome(); hx.remove(); });
 };
 
 // ---------------------------------------------------------------- Kopf und Takt
@@ -382,9 +588,9 @@ let homeSig = 'x', busy = false, n = 0;
 async function poll() {
   if (busy) return; busy = true;
   try {
-    const r = await fetch('/api/state'); if (!r.ok) throw 0; S = await r.json();
-    $('#conn .dot').className = 'dot ' + S.link; $('#conn span').textContent = tr(S.link_text);
-    const b = $('#otm'); b.setAttribute('aria-checked', S.otm); b.classList.toggle('wait', S.otm && !S.otm_ready); $('small', b).textContent = tr(S.otm_text); b.title = tr(S.otm_why) || '';
+    const r = await fetch('/api/state'); if (!r.ok) throw 0; const was = S.packets; S = await r.json(); if (WEB && was != null && S.packets > was) blink();
+    $('#conn .dot').className = 'dot ' + S.link; $('#conn span').textContent = tr(S.link_text) || '';
+    const b = $('#otm'); if (!WEB) b.setAttribute('aria-checked', S.otm); b.classList.toggle('wait', !!S.otm && !S.otm_ready); $('small', b).textContent = tr(S.otm_text); b.title = tr(S.otm_why) || '';
     $('#f-rate').textContent = T`${dec(S.rate, S.rate < 10 ? 1 : 0)} Pakete/s`; $('#f-total').textContent = T`Kontakte in der Datei: ${num(S.total)}`;
     $('#f-listen').textContent = S.listen != null ? T`Lauscht ${S.listen} % der Zeit` : '';
     $('#f-mode').textContent = S.mode === 'demo' ? T`Beispielbetrieb: alles erfunden, nichts wird gespeichert` : S.mode === 'pcap' ? T`Mitschnitt, wird nicht gespeichert` : S.otm && S.otm_sent ? T`An OpenTrafficMap gesendet: ${num(S.otm_sent)}` : '';
@@ -393,12 +599,14 @@ async function poll() {
     if (document.documentElement.dataset.design !== look) document.documentElement.dataset.design = look;
     const old = oldFw(); $('#fw').hidden = !old; if (old) $('#fw span').textContent = T`Auf dem Modul läuft noch Firmware ${S.fw}. Zum Programm gehört ${S.fw_new}.`;
     $('#f-fw').textContent = S.fw ? `Firmware ${S.fw}` : '';
-    const h = JSON.stringify(S.home); if (h !== homeSig) { homeSig = h; drawHome(); }
-    if (page() === 'karte') {
+    const h = JSON.stringify([S.home, S.gps?.lat, S.gps?.lon, S.gps?.course, meArrow(), S.link]); if (h !== homeSig) { homeSig = h; drawHome(); if ($('#fol').checked && here()) map.panTo(here()); }
+    $('#fol-l').hidden = S.gps?.lat == null; $('#cov-l').hidden = !S.coverage;
+    if ($('#cov').checked && Date.now() - covBusy > 15000) loadCov();
+    if (WEB || page() === 'karte') {
       if (picked && ++n % 3 === 0 && !(document.activeElement?.id === 'ct')) detail = await api('contact', { key: picked }).catch(() => (picked = null));
       drawLive(); side();
       if (mode === 'all' && n++ % 20 === 0) loadAll();
-    } else if (page() === 'verbinden') P.verbinden.tick?.();
+    } else if (page() === 'verbinden') P.verbinden.tick?.(); else if (page() === 'einstellungen') P.einstellungen.tick?.();
   } catch { $('#conn .dot').className = 'dot fehler'; $('#conn span').textContent = T`Programm antwortet nicht`; }
   busy = false;
 }
@@ -406,7 +614,7 @@ async function poll() {
 let termN = 0, termBusy = false;
 const SIGN = { tx: '>', rx: '<', paket: '<', fremd: '<', info: '#', fehler: '!' };
 async function term() {
-  if (termBusy || page() !== 'karte' || $('#t-top').getAttribute('aria-expanded') === 'false') return;
+  if (WEB || termBusy || page() !== 'karte') return;
   termBusy = true;
   try {
     const r = await fetch('/api/log?' + termN); if (!r.ok) throw 0;
@@ -421,6 +629,7 @@ async function term() {
         f.append(d); termN = n;
       }
       out.append(f);
+      if (rows.some(x => x[2] === 'paket' && x[1] > Date.now() / 1000 - 2)) blink();
       while (out.childElementCount > 300) out.firstChild.remove();
       if (stick) out.scrollTop = out.scrollHeight;
     }
@@ -428,11 +637,12 @@ async function term() {
   } catch { }
   termBusy = false;
 }
-$('#t-top').onclick = e => {
-  const b = e.currentTarget, open = b.getAttribute('aria-expanded') === 'false';
-  b.setAttribute('aria-expanded', open); $('#t-out').hidden = !open; try { localStorage.term = open ? 1 : 0; } catch { }
+$('#t-sw').onclick = e => {
+  const b = e.currentTarget, on = b.getAttribute('aria-checked') === 'false', out = $('#t-out');
+  b.setAttribute('aria-checked', on); out.hidden = !on; out.scrollTop = 1e6; try { localStorage.term = on ? 1 : 0; } catch { }
 };
-try { if (localStorage.term === '0') $('#t-top').click(); } catch { }
+try { if (localStorage.term === '0') $('#t-sw').click(); } catch { }
 setInterval(term, 300);
 
-setMode('live'); route(); poll(); setInterval(poll, 1000);
+if (!WEB) addEventListener('pagehide', () => fetch('/api/bye', { method: 'POST', keepalive: true, headers: { 'X-V2X': '1' }, body: '{}' }));
+setMode('live'); route(); poll(); setInterval(poll, WEB ? 2000 : 1000);

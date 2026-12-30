@@ -2,7 +2,9 @@
 # Copyright (C) 2026 Christian Wolf
 """Vom 802.11-Rahmen bis zur Nachricht: LLC, GeoNetworking, Signaturhuelle, BTP, ITS."""
 import hashlib
+import math
 import struct
+import threading
 
 from pycrate_asn1dir import ITS_CAM_2, ITS_DENM_3, ITS_IS
 
@@ -113,6 +115,9 @@ def _unsecure(b):
     return inner, info
 
 
+LOCK = threading.RLock()        # die Bausteine von pycrate merken sich den letzten Wert, also immer nur einer
+
+
 def decode(raw):
     """802.11-Rahmen ohne FCS -> Woerterbuch mit den Angaben; NotIts, wenn es nicht passt."""
     if len(raw) < 40:
@@ -156,6 +161,9 @@ def decode(raw):
         n = 48
     else:
         raise NotIts("unbekannter Kopf")
+    m["relayed"] = ht == 0x51                   # der Ort gehoert dann nicht dem, der gerade zu hoeren war
+    if "lat" in m:
+        m["tx"] = (m["lat"], m["lon"])
     b = b[n:n + pl]
     if nh not in (1, 2) or len(b) < 10:
         raise NotIts("kein BTP")
@@ -167,8 +175,9 @@ def decode(raw):
     pdu = _PDU.get(mid)
     if pdu is not None:
         try:
-            pdu.from_uper(its)
-            {1: _denm, 2: _cam, 4: _spatem, 5: _mapem, 9: _srem}[mid](pdu.get_val(), m)
+            with LOCK:
+                pdu.from_uper(its)
+                {1: _denm, 2: _cam, 4: _spatem, 5: _mapem, 9: _srem}[mid](pdu.get_val(), m)
         except Exception as e:                  # Kopfdaten sind trotzdem brauchbar
             m["undecoded"] = type(e).__name__
     return m
@@ -280,30 +289,40 @@ def _spatem(v, m):
 
 
 def _mapem(v, m):
+    """Kreuzungsplan: je Spur Verlauf (vom Kreuzungsinneren nach aussen), Breite, Verbindungen und Signalgruppen"""
     m["maps"] = []
     for i in v["map"].get("intersections", ()):
-        ref, lanes = i["refPoint"], []
+        ref, lanes, raw = i["refPoint"], [], {}
         lat, lon = ref["lat"] / 1e7, ref["long"] / 1e7
+        k = 111320 * math.cos(math.radians(lat)) or 1.0
         for ln in i["laneSet"]:
             kind, nodes = ln["nodeList"]
-            if kind != "nodes":
-                continue
-            x = y = 0
-            pts = []
-            for nd in nodes:
-                k, d = nd["delta"]
-                if k == "node-LatLon":
-                    pts.append((d["lat"] / 1e7, d["lon"] / 1e7))
-                elif k != "regional":
-                    x += d["x"]
-                    y += d["y"]
+            if kind == "nodes":
+                x = y = 0
+                pts = []
+                for nd in nodes:
+                    how, d = nd["delta"]
+                    if how == "node-LatLon":        # absolute Angabe, in cm ab dem Bezugspunkt umrechnen
+                        x, y = round((d["lon"] / 1e7 - lon) * k * 100), round((d["lat"] / 1e7 - lat) * 11132000)
+                    elif how == "regional":
+                        continue
+                    else:
+                        x += d["x"]
+                        y += d["y"]
                     pts.append((x, y))
+            else:                                   # Spur als verschobene Kopie einer anderen
+                pts = [(x + nodes["offsetXaxis"][1], y + nodes["offsetYaxis"][1]) for x, y in raw.get(nodes["referenceLaneId"], ())]
+            raw[ln["laneID"]] = pts
             use, n = ln["laneAttributes"]["directionalUse"]
-            lanes.append({"id": ln["laneID"], "type": ln["laneAttributes"]["laneType"][0], "pts": pts,
-                          "in": bool(use >> (n - 1) & 1),
-                          "groups": sorted({c["signalGroup"] for c in ln.get("connectsTo", ()) if "signalGroup" in c})})
+            con = ln.get("connectsTo", ())
+            lanes.append({"id": ln["laneID"], "type": ln["laneAttributes"]["laneType"][0],
+                          "geo": [(round(lat + y / 11132000, 7), round(lon + x / 100 / k, 7)) for x, y in pts],
+                          "in": bool(use >> (n - 1) & 1), "out": bool(use >> (n - 2) & 1),
+                          "conn": [(c["connectingLane"]["lane"], c.get("signalGroup")) for c in con
+                                   if "remoteIntersection" not in c],
+                          "groups": sorted({c["signalGroup"] for c in con if "signalGroup" in c})})
         m["maps"].append({"id": _iid(i["id"]), "name": i.get("name", "").strip(), "lat": lat, "lon": lon,
-                          "lanes": lanes})
+                          "rev": i.get("revision", 0), "width": i.get("laneWidth", 0) / 100, "lanes": lanes})
 
 
 def _srem(v, m):

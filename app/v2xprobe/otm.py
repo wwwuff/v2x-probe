@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Christian Wolf
 """Empfangene Rahmen unveraendert an OpenTrafficMap weitergeben (MQTT mit TLS).
 
-Uebertragen werden nur die empfangenen Pakete und die Kennung des Empfaengers. Eigener Standort,
-Kommentare, Signalstaerken und verknuepfte Identitaeten verlassen den Rechner nie."""
+Uebertragen werden die empfangenen Pakete und die Kennung des Empfaengers, auf ausdruecklichen Wunsch auch
+die eigene Position. Kommentare, Signalstaerken und verknuepfte Identitaeten verlassen den Rechner nie."""
 import json
 import re
 import socket
@@ -12,6 +12,7 @@ import sys
 import time
 
 from . import __version__
+from .osm import tls as _tls
 
 HOST, PORT = "cits1.opentrafficmap.org", 8883
 
@@ -42,6 +43,8 @@ class Uplink:
         self.ready = False
         self.client = None
         self.node = ""
+        self.where = lambda: None   # eigene Position, falls sie mitgesendet werden soll
+        self.placed, self.placed_t, self.info = None, 0.0, {}
 
     def start(self, node, host=HOST, port=PORT, tls=True, mac=""):
         self.stop()
@@ -57,7 +60,7 @@ class Uplink:
         c = mqtt.Client(**kw)
         self.node, top = node, "its/%s/" % node
         if tls:
-            c.tls_set_context(ssl.create_default_context())
+            c.tls_set_context(_tls())
         c.will_set(top + "status", b"offline", qos=1, retain=True)
         c.max_queued_messages_set(200)
         c.reconnect_delay_set(2, 60)
@@ -88,8 +91,9 @@ class Uplink:
             self.ready, self.text, self.why = True, "Verbunden, wartet auf Bestätigung", ""
             self.log("info", "OpenTrafficMap: verbunden mit %s, sende auf %spacket" % (host, top))
             wait.append(cl.publish(top + "status", b"online", qos=1, retain=True).mid)
-            cl.publish(top + "info", json.dumps({"emac": ":".join(re.findall("..", mac or node)), "ver": __version__,
-                                                 "hwv": "v2x-probe"}).encode())
+            self.info = {"emac": ":".join(re.findall("..", mac or node)), "ver": __version__, "hwv": "v2x-probe"}
+            self.placed = None
+            self._info(cl)
 
         def gone(cl, u, *a):
             if self.ready or not self.why:
@@ -109,6 +113,20 @@ class Uplink:
                 pass
             c.disconnect()
             c.loop_stop()
+
+    def _info(self, cl):
+        """Angaben zum Empfaenger. lat/lon sind eine eigene Ergaenzung; OpenTrafficMap beschreibt dafuer kein Feld."""
+        p = self.where()
+        self.placed, self.placed_t = p, time.time()
+        cl.publish("its/%s/info" % self.node, json.dumps(
+            dict(self.info, **({"lat": round(p[0], 6), "lon": round(p[1], 6)} if p else {}))).encode())
+
+    def move(self):
+        """regelmaessig aufgerufen: neue Position melden, wenn sie sich wirklich geaendert hat"""
+        p, old = self.where(), self.placed
+        if self.ready and self.client and time.time() - self.placed_t > 10 and p != old and (
+                not p or not old or abs(p[0] - old[0]) + abs(p[1] - old[1]) > 0.0002):
+            self._info(self.client)
 
     def push(self, raw, t):
         """nur Frisches weitergeben; bei fehlender Verbindung wird nichts nachgereicht"""

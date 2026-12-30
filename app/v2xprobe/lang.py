@@ -13,6 +13,9 @@ _tab = {}
 
 def detect(env=None):
     """Sprache des Systems nach den Regeln von gettext; alles andere wird Englisch"""
+    if env is None and os.name == "nt" and not os.environ.get("LANG"):
+        import ctypes
+        return {7: "de", 12: "fr"}.get(ctypes.windll.kernel32.GetUserDefaultUILanguage() & 0x3FF, "en")
     env = os.environ if env is None else env
     loc = env.get("LC_ALL") or env.get("LC_MESSAGES") or env.get("LANG") or ""
     wish = [loc]

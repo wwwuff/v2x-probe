@@ -2,10 +2,10 @@
 # Copyright (C) 2026 Christian Wolf
 """Oberflaeche fuer das eigene Fenster, nur auf diesem Rechner und nur mit Einmal-Schluessel."""
 import json
-import mimetypes
 import os
 import secrets
 import threading
+import time
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -13,6 +13,7 @@ from . import HERE, __version__
 from .osm import valid_tile
 
 WEB = os.path.join(HERE, "web")
+KINDS = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".png": "image/png"}
 CSP = ("default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; "
        "base-uri 'none'; frame-ancestors 'none'")
 
@@ -55,6 +56,7 @@ def serve(app, port=0):
             return bool(c) and secrets.compare_digest(c.value.encode(), token.encode())
 
         def do_GET(self):
+            app.asked = time.time()
             path, _, query = self.path.partition("?")
             if path == "/" and query == "k=" + token and self.headers.get("Host") == "127.0.0.1:%d" % srv.server_port:
                 return self.send(303, extra=[("Location", "/index.html"),
@@ -68,7 +70,7 @@ def serve(app, port=0):
                     t = {"hell": "hell", "dunkel": "dunkel"}.get(app.settings["design"]) or (
                         "" if app.dark is None else "dunkel" if app.dark else "hell")
                     b = b.replace(b'<html lang="de">', b'<html lang="%s" data-design="%s">' % (app.lang.encode(), t.encode()))
-                kind = mimetypes.guess_type(path)[0] or "application/octet-stream"
+                kind = KINDS.get(os.path.splitext(path)[1]) or "application/octet-stream"
                 return self.send(200, b, kind + ("; charset=utf-8" if kind.startswith("text") else ""),
                                  [("Cache-Control", "no-cache")])
             if path == "/api/state":

@@ -4,20 +4,34 @@
 import json
 import os
 import re
+import ssl
 import threading
 import time
 import urllib.request
 
 from . import __version__
 
-AGENT = {"User-Agent": "V2XProbe/%s (Desktop-Programm fuer Ubuntu)" % __version__}
+AGENT = {"User-Agent": "V2XProbe/%s (+https://github.com/wwwuff/v2x-probe)" % __version__}
 KEEP = 30 * 86400
+
+
+def tls():
+    """Windows holt Stammzertifikate erst bei Bedarf in seinen Speicher; dort liegt certifi bei."""
+    c = ssl.create_default_context()
+    if os.name == "nt":
+        try:
+            import certifi
+            c.load_verify_locations(certifi.where())
+        except (ImportError, OSError):
+            pass
+    return c
 
 
 class Osm:
     def __init__(self, cache):
         self.dir = cache
         self.names_on = True
+        self.tls = tls()
         self.lang = "de"
         self.gate = threading.Semaphore(2)      # hoechstens zwei Verbindungen, wie dort gewuenscht
         self.last_name = 0.0
@@ -39,7 +53,7 @@ class Osm:
         try:
             with self.gate:
                 rq = urllib.request.Request("https://tile.openstreetmap.org/%d/%d/%d.png" % (z, x, y), headers=AGENT)
-                with urllib.request.urlopen(rq, timeout=8) as r:
+                with urllib.request.urlopen(rq, timeout=8, context=self.tls) as r:
                     b = r.read(2_000_000)
             if b[:4] != b"\x89PNG":
                 return None
@@ -75,7 +89,7 @@ class Osm:
         try:
             rq = urllib.request.Request("https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&lat=%.5f"
                                         "&lon=%.5f&accept-language=%s" % (lat, lon, self.lang), headers=AGENT)
-            with urllib.request.urlopen(rq, timeout=10) as r:
+            with urllib.request.urlopen(rq, timeout=10, context=self.tls) as r:
                 a = json.load(r).get("address", {})
         except (OSError, ValueError):
             self.fail_until = time.time() + 30

@@ -14,21 +14,33 @@ import time
 from collections import deque
 
 from . import HERE, __firmware__, __version__, decode, lang, patterns
+from .coverage import Coverage
+from .gnss import Gnss, serial_ports
 from .links import Link, usb_ports
 from .osm import Osm
 from .otm import Uplink
+from .public import Public, addresses
 from .store import KINDS, Store
 
 DEFAULTS = {"how": "ble", "address": "", "auto": True, "otm": False, "node_name": "", "home": None, "names": True,
-            "pattern_names": {}, "source": "", "node": "", "record": False, "design": "system", "lang": "system"}
+            "pattern_names": {}, "source": "", "node": "", "record": False, "design": "system", "lang": "system",
+            "gps": "", "otm_pos": False, "web": False, "web_port": 8080, "web_home": False, "web_comments": False}
+WIN = os.name == "nt"
 
 
 def xdg(var, fallback):
+    """Ordner fuer Dateien; V2X_DATEN legt alles an einen festen Ort (tragbare Windows-Fassung)"""
+    own = os.environ.get("V2X_DATEN")
+    if own:
+        return os.path.join(own, "zwischenspeicher") if "CACHE" in var else own
+    if WIN:
+        return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), *(["Temp"] if "CACHE" in var else []))
     return os.environ.get(var) or os.path.join(os.path.expanduser("~"), fallback)
 
 
 def firmware():
-    for p in ("/usr/share/v2x-probe/firmware/v2x-probe.bin", os.path.join(HERE, "..", "..", "firmware", "fertig", "v2x-probe.bin")):
+    for p in ("/usr/share/v2x-probe/firmware/v2x-probe.bin", os.path.join(HERE, "..", "firmware", "v2x-probe.bin"),
+              os.path.join(HERE, "..", "..", "firmware", "fertig", "v2x-probe.bin")):
         if os.path.exists(p):
             return os.path.abspath(p)
     return None
@@ -59,6 +71,12 @@ class App:
         self.osm.names_on = self.settings["names"]
         self._speak()
         self.uplink = Uplink(self.log)
+        self.uplink.where = lambda: self.here() if self.settings["otm_pos"] else None
+        self.gnss = Gnss(self.log)
+        self.coverage = Coverage(self.folder)
+        self.public = Public(self)
+        self.bye = 0.0                          # Fenster hat sich verabschiedet
+        self.asked = 0.0                        # letzte Anfrage des Fensters
         self.q = queue.Queue(5000)
         self.lines, self.line_no, self.line_lock = deque(maxlen=400), 0, threading.Lock()
         self.link = Link(self._on_frame, self.log)
@@ -75,8 +93,24 @@ class App:
                 self._send()
             if self.settings["auto"]:
                 self.link.start(self.settings["how"], self.settings["address"] or None)
+            self._gps()
+            if self.settings["web"]:
+                self.public.start(self.settings["web_port"])
         else:
+            if mode == "demo":
+                self.settings["home"] = [48.2171, 16.3924]
             self.link.start(mode, target)
+
+    def _gps(self):
+        self.gnss.start(self.settings["gps"], lambda: self.link.port)
+
+    def here(self):
+        """eigene Position: GPS, sonst der von Hand gesetzte Standort"""
+        f = self.gnss.fix()
+        if f:
+            return f["lat"], f["lon"]
+        h = self.settings["home"]
+        return (h[0], h[1]) if h else None
 
     @property
     def lang(self):
@@ -147,6 +181,7 @@ class App:
                 self.uplink.push(raw, t)
             try:
                 self.store.add(m, t, rssi)
+                self.coverage.add(m, rssi, t, self.here())
                 self._record(raw, t)
             except Exception as e:              # ein seltsames Paket darf nichts anhalten
                 self.undecoded += 1
@@ -179,9 +214,11 @@ class App:
                     self.save_settings()
                     if self.uplink.on:
                         self._send()
+                self.uplink.move()
                 if now - saved > 30:
                     saved = now
                     self.store.save()
+                    self.coverage.save()
                     if self.pcap:
                         self.pcap.flush()
             except Exception as e:
@@ -197,9 +234,12 @@ class App:
 
     def close(self):
         self.stop.set()
+        self.public.stop()
         self.link.stop()
+        self.gnss.stop()
         self.uplink.stop()
         self.store.save()
+        self.coverage.save()
         if self.pcap:
             self.pcap.close()
 
@@ -213,8 +253,14 @@ class App:
                 "listen": round(i["listen"] / 10) if fresh and "listen" in i else None,
                 "fw": i.get("v"), "fw_new": __firmware__ if firmware() else None, "led": i.get("led"), "led_level": i.get("hell"), "up": i.get("up"), "start": i.get("start"),
                 "design": self.settings["design"], "dark": self.dark, "otm": self.uplink.on, "otm_ready": self.uplink.ready, "otm_text": self.uplink.text,
-                "otm_sent": self.uplink.sent, "otm_why": self.uplink.why, "otm_acked": self.uplink.acked, "node": self.settings["node"], "home": self.settings["home"], "warning": self.store.warning,
+                "otm_sent": self.uplink.sent, "otm_why": self.uplink.why, "otm_acked": self.uplink.acked, "node": self.settings["node"], "home": self.settings["home"], "gps": self._gps_view(now), "web": self.public.port or None, "coverage": True, "warning": self.store.warning,
                 "record": self.settings["record"], "live": self.store.live(now)}
+
+    def _gps_view(self, now):
+        f = self.gnss.fix(now)
+        return {"state": self.gnss.state, "text": self.gnss.text, **({"lat": round(f["lat"], 6), "lon": round(f["lon"], 6), **{
+            k: round(f[k], 1) for k in ("sats", "acc", "speed") if k in f},
+            "still": round(now - self.gnss.move_t) if self.gnss.move_t else None, "course": self.gnss.course} if f else {})}
 
     def act(self, name, d):
         """Anfragen der Oberflaeche. ValueError/KeyError werden als Meldung gezeigt."""
@@ -230,6 +276,19 @@ class App:
         if name == "contact":
             with st.lock:
                 return st.view(st.all[d["key"]], time.time(), full=True)
+        if name == "map":
+            with st.lock:
+                c = st.all[d["key"]]
+                return {"key": c.key, "lat": c.lat, "lon": c.lon, "width": c.plan.get("width") or 0,
+                        "rev": c.plan.get("rev"), "lanes": c.lanes}
+        if name == "plans":                     # alle je empfangenen Kreuzungsplaene, auch von verstummten Ampeln
+            with st.lock:
+                return [{"key": c.key, "lat": c.lat, "lon": c.lon, "plan": st.stamp(c)} for c in st.all.values()
+                        if c.lanes and c.lat is not None]
+        if name == "coverage":
+            return self.coverage.view(self.here(), bool(d.get("all")))
+        if name == "coverage_clear":
+            return self.coverage.clear()
         if name == "comment":
             return st.comment(d["key"], str(d["text"]))
         if name == "split":
@@ -312,7 +371,7 @@ class App:
                 self._send()
             return None
         if name == "settings":
-            for k in ("auto", "names", "record"):
+            for k in ("auto", "names", "record", "otm_pos", "web_home", "web_comments"):
                 if k in d:
                     self.settings[k] = bool(d[k])
             if d.get("design") in ("system", "hell", "dunkel"):
@@ -321,13 +380,31 @@ class App:
             if d.get("lang") in ("system",) + lang.LANGS:
                 self.settings["lang"] = d["lang"]
                 self._speak()
+            if "gps" in d:
+                g = str(d["gps"]).strip()[:80]
+                if self.mode != "normal":
+                    raise ValueError("Im Beispielbetrieb ist kein Empfänger nötig.")
+                self.settings["gps"] = g
+                self._gps()
+            if "web" in d or "web_port" in d:
+                p = d.get("web_port", self.settings["web_port"])
+                if not isinstance(p, int) or not 1 <= p <= 65535:
+                    raise ValueError("Bitte einen Port zwischen 1 und 65535 angeben.")
+                self.settings.update(web_port=p, web=bool(d.get("web", self.settings["web"])))
+                self.public.start(p) if self.settings["web"] else self.public.stop()
             if "home" in d:
                 h = d["home"]
                 self.settings["home"] = [float(h[0]), float(h[1])] if h else None
             self.osm.names_on = self.settings["names"]
-            return self.save_settings()
+            self.save_settings()
+            if self.settings["web"] and not self.public.srv:
+                raise ValueError(self.public.text)
+            return None
         if name == "options":
-            return {k: self.settings[k] for k in ("auto", "names", "record", "home", "how", "node", "design", "lang")} | {
+            return {k: self.settings[k] for k in ("auto", "names", "record", "home", "how", "node", "design", "lang", "gps", "otm_pos",
+                                                  "web", "web_port", "web_home", "web_comments")} | {
+                "windows": WIN, "serial": serial_ports(), "web_text": self.public.text,
+                "web_urls": addresses(self.public.port) if self.public.port else [],
                 "node_name": self.settings["node_name"], "version": __version__, "folder": self.folder, "firmware": bool(firmware()), "ports": usb_ports()}
         if name == "led":
             return self.link.send("L%d" % max(1, min(100, int(d["level"]))) if "level" in d else
@@ -336,16 +413,25 @@ class App:
             return self._flash(d["port"])
         if name == "flash_state":
             return self.flash
+        if name == "bye":
+            self.bye = time.time()
+            return None
         if name == "dismiss":
             st.warning = ""
             return None
         if name == "open_folder":
+            if WIN:
+                os.startfile(self.folder)
+                return None
             subprocess.Popen(["xdg-open", self.folder], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             return None
         raise KeyError(name)
 
     @staticmethod
     def _downloads():
+        p = os.path.join(os.path.expanduser("~"), "Downloads")
+        if WIN and os.path.isdir(p):
+            return p
         try:
             p = subprocess.run(["xdg-user-dir", "DOWNLOAD"], capture_output=True, text=True, timeout=3).stdout.strip()
             if p and os.path.isdir(p):
@@ -369,8 +455,9 @@ class App:
 
     def _flash_run(self, port, fw):
         try:
-            p = subprocess.Popen(flash_command(port, fw), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                                 env=dict(os.environ, PYTHONPATH=os.path.join(HERE, "vendor"), PYTHONUNBUFFERED="1"))
+            p = subprocess.Popen(flash_command(port, fw), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                                 creationflags=0x08000000 if WIN else 0,         # kein schwarzes Fenster
+                                 env=dict(os.environ, PYTHONPATH=os.path.join(HERE, "vendor"), PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8"))
             for line in p.stdout:
                 self.flash["log"] = (self.flash["log"] + line)[-4000:]
             self.flash["ok"] = p.wait() == 0
@@ -382,6 +469,9 @@ class App:
 
 
 def flash_command(port, fw):
-    return [sys.executable, "-m", "esptool", "--chip", "esp32c5", "--port", port, "--baud", "460800",
+    exe = sys.executable
+    if WIN and exe.lower().endswith("pythonw.exe"):
+        exe = exe[:-5] + ".exe"
+    return [exe, "-m", "esptool", "--chip", "esp32c5", "--port", port, "--baud", "460800",
             "--before", "default_reset", "--after", "hard_reset", "write_flash", "--flash_mode", "keep",
             "--flash_freq", "keep", "--flash_size", "keep", "0x0", fw]

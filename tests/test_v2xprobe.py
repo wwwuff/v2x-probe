@@ -320,6 +320,9 @@ class Geraet(unittest.TestCase):
             self.assertTrue(u.acked)
             u.push(b"\x88roh", time.time())
             u.push(b"alt", time.time() - 60)
+            u.where, u.placed_t = (lambda: (48.2171, 16.3924)), 0
+            u.move()
+            u.move()                            # unveraendert: nicht noch einmal
             time.sleep(.5)
             u.stop()
             time.sleep(.5)
@@ -330,6 +333,9 @@ class Geraet(unittest.TestCase):
         t = [x for x in got if x[0].endswith("packet")]
         self.assertEqual(t, [("its/aabbccddeeff/packet", b"\x88roh")])
         self.assertEqual([x[1] for x in got if x[0].endswith("status")], [b"online", b"offline"])
+        info = [json.loads(x[1]) for x in got if x[0].endswith("info")]
+        self.assertEqual([(i["emac"], i.get("lat"), i.get("lon")) for i in info],
+                         [("aa:bb:cc:dd:ee:ff", None, None), ("aa:bb:cc:dd:ee:ff", 48.2171, 16.3924)])
 
 
     def test_uplink_errors(self):
@@ -397,7 +403,7 @@ class Sprache(unittest.TestCase):
     def test_messages(self):
         """Meldungen aus dem Quelltext der uebrigen Teile"""
         miss = []
-        for n in ("links", "otm", "app", "store", "server", "demo"):
+        for n in ("links", "otm", "app", "store", "server", "demo", "gnss", "public"):
             with open(os.path.join(app.HERE, n + ".py"), encoding="utf-8") as f:
                 tree = ast.parse(f.read())
             for c in ast.walk(tree):

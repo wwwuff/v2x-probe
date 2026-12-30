@@ -5,6 +5,7 @@ import asyncio
 import glob
 import os
 import queue
+import sys
 import threading
 import time
 
@@ -18,6 +19,14 @@ U_CTRL = "7e5a0003-4c2b-4f3a-9d61-76327870726f"
 def usb_ports():
     """Anschluesse eines ESP32: Buchse "USB" zuerst (nur sie liefert Daten), dann "UART" (nur Aufspielen)"""
     out = []
+    if sys.platform != "linux":
+        from serial.tools import list_ports
+        for p in sorted(list_ports.comports()):
+            if (p.vid, p.pid) == (0x303A, 0x1001):
+                out.insert(0, {"port": p.device, "data": True, "name": "Buchse USB"})
+            elif p.vid in (0x1A86, 0x10C4, 0x0403):
+                out.append({"port": p.device, "data": False, "name": "Buchse UART"})
+        return out
     for d in sorted(glob.glob("/sys/class/tty/ttyACM*") + glob.glob("/sys/class/tty/ttyUSB*")):
         p = os.path.realpath(os.path.join(d, "device"))
         for _ in range(4):
@@ -45,6 +54,7 @@ class Link:
         self.on_frame = on_frame            # (Rahmen, Zeit, Signal)
         self.state, self.text, self.how = "aus", "Nicht verbunden", ""
         self.info, self.info_t = {}, 0.0
+        self.port = None                    # belegter USB-Anschluss
         self.count = 0
         self.lost = 0
         self._last_seq = None
@@ -135,6 +145,7 @@ class Link:
                 continue
             try:
                 with serial.Serial(dev, 115200, timeout=0.2, write_timeout=1, exclusive=True) as s:
+                    self.port = dev
                     ps, beat, heard = wire.Parser(), 0.0, time.time()
                     self._set("sucht", "Verbinde mit USB")
                     while not stop.is_set():
@@ -163,6 +174,8 @@ class Link:
                 else:
                     self._set("sucht", "USB-Verbindung unterbrochen, neuer Versuch")
                 stop.wait(2)
+            finally:
+                self.port = None
 
     # -- Bluetooth ----------------------------------------------------------------
     def _ble(self, address, stop):
@@ -205,11 +218,11 @@ class Link:
                     self._set("sucht", "Bluetooth-Verbindung unterbrochen, neuer Versuch")
             except (BleakError, asyncio.TimeoutError, OSError, EOFError) as e:
                 t = str(e)
-                if "No powered Bluetooth" in t or "NotReady" in t:
+                if "No powered Bluetooth" in t or "NotReady" in t or "device is not ready" in t.lower() or "0x800710DF" in t:
                     self._set("fehler", "Bluetooth ist an diesem Rechner ausgeschaltet.")
                 elif "org.bluez" in t and ("ServiceUnknown" in t or "not provided" in t):
                     self._set("fehler", "Der Bluetooth-Dienst (BlueZ) läuft nicht.")
-                elif "No such file" in t or "FileNotFound" in type(e).__name__:
+                elif "No such file" in t or "No Bluetooth adapter" in t or "FileNotFound" in type(e).__name__:
                     self._set("fehler", "Auf diesem Rechner gibt es kein Bluetooth.")
                 else:
                     self._set("sucht", "Bluetooth: neuer Versuch (%s)" % (t[:80] or type(e).__name__))
@@ -227,7 +240,7 @@ class Link:
         except Exception as e:
             t = str(e)
             return {"ble": [], "usb": usb_ports(), "error": "Bluetooth ist nicht verfügbar oder ausgeschaltet."
-                    if any(x in t for x in ("NotReady", "No powered", "org.bluez", "No such file", "BlueZ"))
+                    if any(x in t for x in ("NotReady", "No powered", "org.bluez", "No such file", "BlueZ", "not ready", "No Bluetooth", "0x800710DF"))
                     else "Bluetooth-Suche fehlgeschlagen: %s" % (t[:100] or type(e).__name__)}
 
     # -- ohne Geraet ------------------------------------------------------------------

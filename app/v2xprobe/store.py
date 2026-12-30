@@ -67,7 +67,7 @@ def angle(a, b):
 class Contact:
     __slots__ = ("key", "kind", "name", "auto", "comment", "first", "last", "days", "packets", "lat", "lon",
                  "best", "rssi", "length", "width", "heading", "speed", "line", "ids", "issuer", "feat", "msgs",
-                 "extra", "counts", "track", "cand", "lanes", "lights", "main", "ended", "expires", "cams", "live")
+                 "extra", "counts", "track", "cand", "lanes", "plan", "lights", "main", "ended", "expires", "cams", "live")
 
     def __init__(self, key, kind, t):
         self.key, self.kind, self.first, self.last = key, kind, t, t
@@ -78,7 +78,7 @@ class Contact:
         self.lat = self.lon = self.length = self.width = self.heading = self.speed = None
         self.best = self.rssi = None
         self.cand = None
-        self.lanes, self.lights, self.main = [], {}, None
+        self.lanes, self.plan, self.lights, self.main = [], {}, {}, None
         self.ended, self.expires, self.live = False, 0.0, False
 
     @property
@@ -264,6 +264,8 @@ class Store:
         os.makedirs(folder, exist_ok=True)
         self.path = os.path.join(folder, "v2x-kontakte.csv")
         self.stat_path = os.path.join(folder, "v2x-statistik.json")
+        self.plan_path = os.path.join(folder, "v2x-kreuzungen.json")
+        self.plans_new = False
         self.lock = threading.RLock()
         self.all = {}
         self.by_station = {}        # Stationsnummer -> Kontakt, nur laufender Betrieb
@@ -304,6 +306,13 @@ class Store:
             self.old_patterns = d["muster"]
         except (OSError, ValueError, KeyError, TypeError):
             pass
+        try:
+            with open(self.plan_path, encoding="utf-8") as f:
+                for k, p in json.load(f).items():
+                    if k in self.all and all(isinstance(p[x], t) for x, t in (("rev", int), ("lanes", list))):
+                        self.all[k].plan, self.all[k].lanes = {"rev": p["rev"], "width": p["width"]}, p["lanes"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
 
     def save(self, force=False):
         with self.lock:
@@ -315,6 +324,12 @@ class Store:
                 json.dump({"stunden": self.hours, "entfernt": self.removed, "muster": self.old_patterns}, f,
                           ensure_ascii=False)
             os.replace(tmp, self.stat_path)
+            if self.plans_new:
+                tmp = self.plan_path + ".neu"
+                with open(tmp, "w", encoding="utf-8") as f:
+                    json.dump({k: dict(c.plan, lanes=c.lanes) for k, c in self.all.items() if c.lanes}, f)
+                os.replace(tmp, self.plan_path)
+                self.plans_new = False
             self.dirty = False
 
     # -- Empfang -----------------------------------------------------------
@@ -359,7 +374,16 @@ class Store:
                     c = self._light(x, m, t, rssi)
                     c.lat, c.lon = x["lat"], x["lon"]
                     c.extra["mapem"] = 1
-                    c.lanes = x["lanes"]
+                    if c.plan.get("rev") != x["rev"]:
+                        c.lanes = []            # neuer Plan
+                    # grosse Kreuzungen kommen in mehreren Teilen
+                    have = {ln["id"]: ln for ln in c.lanes}
+                    new = {ln["id"]: ln for ln in x["lanes"]}
+                    if any(have.get(k) != v for k, v in new.items()) or not c.plan:
+                        have.update(new)
+                        c.lanes = [have[k] for k in sorted(have)]
+                        c.plan = {"rev": x["rev"], "width": x["width"]}
+                        self.plans_new = True
             elif msg == "DENM" and "action" in m:
                 self._warning(m, t, rssi)
             elif "station" in m and m.get("type", m.get("gn_typ")) == 15:
@@ -589,16 +613,19 @@ class Store:
         """Haltelinien je Fahrspur fuer die Karte"""
         out, seen = [], set()
         for ln in c.lanes:
-            if not ln["in"] or not ln["groups"] or not ln["pts"] or c.lat is None:
+            if not ln["in"] or not ln["groups"] or not ln["geo"]:
                 continue
-            a = ln["pts"][0]
-            if isinstance(a[0], int):
-                a = (c.lat + a[1] / 100 / 111320, c.lon + a[0] / 100 / 111320 / math.cos(math.radians(c.lat)))
+            a = ln["geo"][0]
             k = (round(a[0], 5), round(a[1], 5), ln["groups"][0])
             if k not in seen:
                 seen.add(k)
                 out.append([round(a[0], 6), round(a[1], 6), ln["groups"][0], ln["type"]])
         return out
+
+    @staticmethod
+    def stamp(c):
+        """aendert sich, wenn die Oberflaeche den Plan neu laden soll"""
+        return "%s.%d" % (c.plan.get("rev"), len(c.lanes))
 
     def view(self, c, now, full=False, track=True):
         d = {"key": c.key, "kind": c.kind, "group": c.group, "title": c.title, "comment": c.comment,
@@ -610,6 +637,8 @@ class Store:
         if c.group == "ampel" and d["fresh"]:
             d["light"] = self._light_view(c, now)
             d["stops"] = self._stops(c)
+        if c.lanes:
+            d["plan"] = self.stamp(c)
         if track and len(c.track) > 1:
             d["track"] = [[round(a, 6), round(o, 6)] for _, a, o in thin(c.track)]
         if full:
@@ -630,7 +659,7 @@ class Store:
                                 d["key"]))
         return out
 
-    def search(self, text="", grp="", since=0.0, before=0.0, sort="last", limit=500):
+    def search(self, text="", grp="", since=0.0, before=0.0, sort="last", limit=500, public=False):
         words = text.lower().split()
         with self.lock:
             hit = []
@@ -638,7 +667,7 @@ class Store:
                 if grp and c.group != grp or c.last < since or before and c.last >= before:
                     continue
                 if words:
-                    s = " ".join([c.title, c.kind, self.tr(c.title), self.tr(c.kind), c.comment, c.line, c.key, str(c.extra.get("kreuzung", "")),
+                    s = " ".join([c.title, c.kind, self.tr(c.title), self.tr(c.kind), c.line] if public else [c.title, c.kind, self.tr(c.title), self.tr(c.kind), c.comment, c.line, c.key, str(c.extra.get("kreuzung", "")),
                                   " ".join("%d %s" % (i["id"], i["mac"]) for i in c.ids)]).lower()
                     if not all(w in s for w in words):
                         continue

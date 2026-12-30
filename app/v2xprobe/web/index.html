@@ -11,7 +11,7 @@
 <body>
 <header>
   <div class="brand"><img src="icon.svg" alt="" width="34" height="34"><strong>wuff's v2x probe</strong></div>
-  <nav><a href="#karte" data-t>Karte</a><a href="#kontakte" data-t>Kontakte</a><a href="#statistik" data-t>Statistik</a><a href="#info" data-t>Info</a></nav>
+  <nav><a href="#karte" data-t>Karte</a><a href="#kontakte" data-t>Kontakte</a><a href="#statistik" data-t>Statistik</a><a href="#einstellungen" data-t>Einstellungen</a><a href="#info" data-t>Info</a></nav>
   <div class="right">
     <a id="conn" class="btn" href="#verbinden"><i class="dot"></i><span></span></a>
     <button id="otm" class="switch" type="button" role="switch" aria-checked="false"><i></i><span><b>OpenTrafficMap</b><small></small></span></button>
@@ -23,15 +23,20 @@
   <section id="mapbox" data-ta aria-label="Karte">
     <div id="map"></div>
     <div class="seg over tl"><button type="button" data-mode="live" data-t>Aktuell</button><button type="button" data-mode="all" data-t>Alle je gesehenen</button></div>
-    <label class="over bl check"><input type="checkbox" id="tracks" checked><span data-t>Spuren der letzten 120 min</span></label>
+    <div class="low"><div class="over bl">
+      <label class="check"><input type="checkbox" id="tracks" checked><span data-t>Spuren der letzten 120 min</span></label>
+      <label class="check" id="cov-l"><input type="checkbox" id="cov"><span data-t>Reichweite als Heatmap</span></label>
+      <label class="check" id="fol-l" hidden><input type="checkbox" id="fol"><span data-t>Karte folgt mir</span></label>
+    </div>
+    <section id="term" data-ta aria-label="Verbindung zum Modul in Echtzeit">
+      <div id="t-top"><b data-t>Modul in Echtzeit</b><span id="t-n"></span><button type="button" id="t-sw" class="switch" role="switch" aria-checked="true" data-ta aria-label="Modul in Echtzeit"><i></i></button></div>
+      <div id="t-out" tabindex="0"></div>
+    </section></div>
+    <div id="cov-p" class="over tr" hidden></div>
     <div id="maphint" class="over" hidden></div>
   </section>
   <div id="right">
     <aside id="side"></aside>
-    <section id="term" data-ta aria-label="Verbindung zum Modul in Echtzeit">
-      <button type="button" id="t-top" aria-expanded="true"><b data-t>Modul in Echtzeit</b><span id="t-n"></span><i aria-hidden="true"></i></button>
-      <div id="t-out" tabindex="0"></div>
-    </section>
   </div>
 </main>
 <main id="page" hidden></main>
