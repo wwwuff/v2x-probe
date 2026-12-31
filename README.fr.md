@@ -14,7 +14,8 @@ n’est émis sur la bande des 5,9 GHz.
 
 ![Carte avec feux, véhicules et vue d’ensemble des signaux d’un carrefour](bilder/ueberblick-fr.png)
 
-*Toutes les images montrent le mode démo intégré avec un trafic inventé, sans plan des rues en arrière-plan.*
+*Toutes les images montrent le mode démo intégré autour de la gare de Dammtor à Hambourg : les carrefours existent, le trafic est
+inventé. Dans le programme, le plan des rues s’affiche en dessous.*
 
 ## Fonctions
 
@@ -29,6 +30,7 @@ n’est émis sur la bande des 5,9 GHz.
 - GPS : votre position sous forme de flèche dans le sens de la marche, ou de point à l’arrêt, distances, envoi facultatif à OpenTrafficMap
 - Portée en carte de chaleur d’après les niveaux mesurés
 - Page web en consultation seule sur votre réseau, port au choix
+- En-tête avec état du GNSS, nombre de satellites, systèmes utilisés (GPS, GLONASS, Galileo…), charge du processeur et mémoire
 - Terminal en direct, statistiques, profils de véhicules, apparence claire et sombre
 - Partage en direct facultatif avec [OpenTrafficMap](https://opentrafficmap.org)
 - Français, anglais et allemand : selon la langue du système ou au choix sur la page « Réglages »

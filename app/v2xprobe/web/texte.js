@@ -85,7 +85,7 @@ const TEXTE = {
   "Zurück zur Liste": ["Back to the list", "Retour à la liste"],
   "Grau: derzeit nicht zu hören": ["Grey: not being heard right now", "Gris : pas reçu en ce moment"],
   "Kommentar": ["Comment", "Commentaire"],
-  "z. B. Autobus der Linie 29A": ["e.g. bus on line 29A", "p. ex. autobus de la ligne 29A"],
+  "z. B. Bus der Linie 5": ["e.g. bus on line 5", "p. ex. bus de la ligne 5"],
   "Kommentar speichern": ["Save comment", "Enregistrer le commentaire"],
   "Autos wechseln regelmäßig ihre Kennung. Der Kommentar gehört daher zu dieser einen Fahrt.": ["Cars change their ID regularly, so the comment belongs to this one trip only.", "Les voitures changent régulièrement d’identifiant. Le commentaire ne vaut donc que pour ce trajet."],
   "Signalgruppen": ["Signal groups", "Groupes de feux"],
@@ -342,7 +342,14 @@ const TEXTE = {
   "Auf der Karte groß ansehen": ["View large on the map", "Voir en grand sur la carte"],
   "Die Lichtzeichen erscheinen, sobald die Ampel wieder zu hören ist.": ["The signals appear as soon as the traffic light is heard again.", "Les signaux apparaissent dès que le feu est de nouveau reçu."],
   "derzeit nicht zu hören": ["not being heard right now", "pas reçu en ce moment"],
-  "Programm beendet, bitte neu starten": ["Program ended, please restart it", "Programme arrêté, veuillez le relancer"]
+  "Programm beendet, bitte neu starten": ["Program ended, please restart it", "Programme arrêté, veuillez le relancer"],
+  "GNSS aus": ["GNSS off", "GNSS désactivé"],
+  "GNSS verbunden": ["GNSS connected", "GNSS connecté"],
+  "GNSS nicht verbunden": ["GNSS not connected", "GNSS non connecté"],
+  "GNSS wartet auf Satelliten": ["GNSS waiting for satellites", "GNSS en attente de satellites"],
+  "GNSS wird gesucht": ["Looking for GNSS", "Recherche du GNSS"],
+  "Empfang und Rechner": ["Reception and computer", "Réception et ordinateur"],
+  "Dieses Programm: CPU {} %, RAM {} MB": ["This program: CPU {}%, RAM {} MB", "Ce programme : CPU {} %, RAM {} Mo"]
  },
  "dienst": {
   "Fußgänger": ["Pedestrian", "Piéton"],

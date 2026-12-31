@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 Christian Wolf
-"""Beispielverkehr rund um den Praterstern: echte, vollstaendig kodierte Pakete zum Ausprobieren
-ohne Empfaenger (v2x-probe --demo) und fuer die Tests. Alles frei erfunden."""
+"""Beispielverkehr rund um den Bahnhof Dammtor in Hamburg: echte, vollstaendig kodierte Pakete zum Ausprobieren
+ohne Empfaenger (v2x-probe --demo) und fuer die Tests. Kreuzungen und Strassen
+gibt es wirklich (Lage nach OpenStreetMap), Verkehr, Ampelphasen und Kennungen sind frei erfunden."""
 import functools
 import hashlib
 import math
@@ -137,7 +138,7 @@ def spatem(station, iid, name, groups, now):
         return min(36000, round(((now % 3600) + rest) % 3600 * 10))
     pdu = D._PDU[4]
     pdu.set_val({"header": _hdr(4, station), "spat": {"intersections": [{
-        "name": name, "id": {"region": 40, "id": iid}, "revision": 1, "status": (0, 16),
+        "name": name, "id": {"region": 49, "id": iid}, "revision": 1, "status": (0, 16),
         "moy": 0, "timeStamp": int(now % 60 * 1000),
         "states": [{"signalGroup": g, "state-time-speed": [
             {"eventState": s, "timing": {"minEndTime": mark(r), "maxEndTime": mark(r), "likelyTime": mark(r),
@@ -147,7 +148,8 @@ def spatem(station, iid, name, groups, now):
 
 @_alone
 def mapem(station, iid, name, lat, lon, turn, rev=1):
-    """Vierarmige Kreuzung, um turn Grad gedreht. Je Arm zwei Zufahrten (links; geradeaus und rechts), eine Ausfahrt
+    """Vierarmige Kreuzung, um turn Grad gedreht; oder turn als Liste von vier Armen im Uhrzeigersinn, je
+    (Richtung, halber Abstand der Fahrbahnen, Abstand der Haltelinie von der Mitte) oder None. Je Arm zwei Zufahrten (links; geradeaus und rechts), eine Ausfahrt
     und ein Schutzweg. Signalgruppen: 1 und 2 die beiden Achsen, 3 und 4 deren Linksabbieger, 5 und 6 Schutzwege."""
     out = []
 
@@ -166,19 +168,27 @@ def mapem(station, iid, name, lat, lon, turn, rev=1):
         out.append(d)
     car = ("vehicle", (0, 8))
     for arm in range(4):
-        brg, ax, base = turn + 90 * arm, arm % 2, 10 * arm
+        if not isinstance(turn, (int, float)):
+            if not turn[arm]:
+                continue
+            brg, gap, stop = turn[arm]
+        else:
+            brg, gap, stop = turn + 90 * arm, 0, 13
+        ax, base = arm % 2, 10 * arm
+        def con(*ways):                             # nur zu Armen, die es gibt
+            return [(exit_[k], g) for k, g in ways if isinstance(turn, (int, float)) or turn[(arm + k) % 4]]
         exit_ = [10 * ((arm + k) % 4) + 13 for k in range(4)]       # Ausfahrten: selbst, naechster Arm im Uhrzeigersinn ...
-        lane(base + 11, 2, car, nodes(brg, -1.75, 13, 55, 0.2), [(exit_[1], 3 + ax)])
-        lane(base + 12, 2, car, nodes(brg, -5.0, 13, 55, 0.2), [(exit_[2], 1 + ax), (exit_[3], 1 + ax)])
-        lane(base + 13, 1, car, nodes(brg, 2.5, 13, 55, 0.2))
+        lane(base + 11, 2, car, nodes(brg, -1.75 - gap, stop, stop + 42, 0.2), con((1, 3 + ax)))
+        lane(base + 12, 2, car, nodes(brg, -5.0 - gap, stop, stop + 42, 0.2), con((2, 1 + ax), (3, 1 + ax)))
+        lane(base + 13, 1, car, nodes(brg, 2.5 + gap, stop, stop + 42, 0.2))
         r = math.radians(brg)
-        ends = [(round((math.sin(r) * 10 + math.cos(r) * s) * 100), round((math.cos(r) * 10 - math.sin(r) * s) * 100)) for s in (-8, 6)]
+        ends = [(round((math.sin(r) * (stop - 3) + math.cos(r) * s) * 100), round((math.cos(r) * (stop - 3) - math.sin(r) * s) * 100)) for s in (-8 - gap, 6 + gap)]
         lane(base + 14, 3, ("crosswalk", (0, 16)), ("nodes", [
             {"delta": ("node-XY6", {"x": ends[0][0], "y": ends[0][1]})},
             {"delta": ("node-XY6", {"x": ends[1][0] - ends[0][0], "y": ends[1][1] - ends[0][1]})}]), [(base + 14, 5 + ax)])
     pdu = D._PDU[5]
     pdu.set_val({"header": _hdr(5, station), "map": {"msgIssueRevision": rev, "intersections": [{
-        "name": name, "id": {"region": 40, "id": iid}, "revision": rev, "laneWidth": 325,
+        "name": name, "id": {"region": 49, "id": iid}, "revision": rev, "laneWidth": 325,
         "refPoint": {"lat": round(lat * 1e7), "long": round(lon * 1e7)}, "laneSet": out}]}})
     return pdu.to_uper()
 
@@ -186,12 +196,19 @@ def mapem(station, iid, name, lat, lon, turn, rev=1):
 # ---------------------------------------------------------------- kleine Verkehrswelt (Namen in ASCII, wie im Paket)
 
 VW, OTHER = "4f1c9a2be07d6635", "a90b13c4d2e87f10"
-LIGHTS = [("Heinestrasse", 1181, 48.21985, 16.38905), ("Lassallestrasse", 1187, 48.22045, 16.39480),
-          ("Ausstellungsstrasse", 1190, 48.21880, 16.39590), ("Praterstrasse", 1176, 48.21700, 16.38905)]
-W = {"NW": (48.2228, 16.3812), "NE": (48.2262, 16.4057), "E": (48.2199, 16.4092), "SW": (48.2130, 16.3817),
-     "S": (48.2118, 16.3916), "N": (48.2262, 16.3866),
-     "r1": (48.2193, 16.3903), "r2": (48.2196, 16.3933), "r3": (48.2185, 16.3943), "r4": (48.2175, 16.3903),
-     "r5": (48.2171, 16.3924)}
+LIGHTS = [("Stephansplatz", 1181, 53.55823, 9.98911, [(20, 5, 24), (103, 7, 22), (197, 5, 24), (268, 7, 22)]),
+          ("Theodor-Heuss-Platz", 1187, 53.56059, 9.99069, [(50, 3, 26), (148, 3, 26), (206, 4, 26), (337, 9, 28)]),
+          ("Rothenbaumchaussee", 1190, 53.56143, 9.98994, [(0, 2, 26), None, (152, 9, 28), (303, 6, 26)]),
+          ("Grindelallee", 1176, 53.56401, 9.98461, [(330, 9, 28), None, (123, 8, 28), (279, 1, 26)])]
+HOME = (53.56007, 9.98922)                 # vor dem Bahnhof Dammtor
+W = {"st": (53.55823, 9.98911), "dk": (53.56059, 9.99069), "gr": (53.56401, 9.98461), "rb": (53.56143, 9.98994), "dd":
+     (53.55908, 9.98964), "br": (53.55985, 9.99021), "es": (53.56214, 9.98869), "es2": (53.56323, 9.98642), "gn":
+     (53.56634, 9.98234), "gn2": (53.56485, 9.98377), "bw": (53.56428, 9.98009), "bw2": (53.56416, 9.98261), "rn":
+     (53.56252, 9.9898), "rn2": (53.56339, 9.98954), "rn3": (53.565, 9.98925), "mw": (53.5616, 9.99232), "mw2":
+     (53.56248, 9.99367), "mw3": (53.56354, 9.99443), "al": (53.55974, 9.99134), "al2": (53.55919, 9.9922), "al3":
+     (53.55872, 9.99349), "al4": (53.55822, 9.99601), "ss": (53.55755, 9.98872), "ss2": (53.55664, 9.98829), "gw":
+     (53.55818, 9.98752), "gw2": (53.55801, 9.9858), "gw3": (53.55775, 9.98414), "gw4": (53.55746, 9.98298), "ep":
+     (53.5581, 9.99072), "ep2": (53.5578, 9.99281), "ep3": (53.5574, 9.99527)}
 
 
 def _dist(a, b):
@@ -199,9 +216,19 @@ def _dist(a, b):
     return math.hypot((b[0] - a[0]) * 111320, (b[1] - a[1]) * 111320 * k)
 
 
+def _aside(path, side):
+    """Strecke um side Meter nach rechts versetzen: von der Strassenmitte auf die eigene Fahrbahn"""
+    out, k = [], math.cos(math.radians(path[0][0]))
+    for i, (lat, lon) in enumerate(path):
+        a, b = path[max(0, i - 1)], path[min(len(path) - 1, i + 1)]
+        h = math.atan2((b[1] - a[1]) * k, b[0] - a[0]) + math.pi / 2
+        out.append((lat + math.cos(h) * side / 111320, lon + math.sin(h) * side / 111320 / k))
+    return out
+
+
 class Car:
-    def __init__(self, rnd, typ, path, v, dim, issuer=VW, role=None, line=None, siren=None, change_at=None, start=0.0):
-        self.rnd, self.typ, self.path, self.v, self.dim = rnd, typ, [W[p] for p in path], v, dim
+    def __init__(self, rnd, typ, path, v, dim, issuer=VW, role=None, line=None, siren=None, change_at=None, start=0.0, side=7.0):
+        self.rnd, self.typ, self.path, self.v, self.dim = rnd, typ, _aside([W[p] for p in path], side), v, dim
         self.issuer, self.role, self.line, self.siren = issuer, role, line, siren
         self.change_at, self.go = change_at, start
         self.new_id()
@@ -231,20 +258,23 @@ class Car:
 class World:
     def __init__(self, seed=7):
         r = self.rnd = random.Random(seed)
-        self.cars = [
-            Car(r, 11, ["S", "r5", "r4", "r1", "N"], 8, (35.5, 2.4), OTHER, "publicTransport", line=5, start=-40),
-            Car(r, 6, ["SW", "r4", "r1", "NW"], 7, (12.0, 2.6), OTHER, "publicTransport", start=-60, change_at=35),
-            Car(r, 5, ["E", "r3", "r2", "NE"], 13, (4.3, 1.8), start=-50),
-            Car(r, 5, ["E", "r3", "r2", "NE"], 9, (4.6, 1.9), start=-10, change_at=60),
-            Car(r, 5, ["NW", "r1", "r4", "SW"], 11, (4.3, 1.9), start=-30),
-            Car(r, 5, ["N", "r1", "r4", "S"], 8, (5.0, 1.9), start=-15),
-            Car(r, 10, ["NE", "r2", "r3", "r5", "S"], 16, (7.2, 2.2), OTHER, "emergency", siren=True, start=20)]
+        self.cars = [                               # Buslinie 5 faehrt wirklich hier, der Rest ist ausgedacht
+            Car(r, 6, ["gn", "gn2", "gr", "es2", "es", "rb", "dk", "br", "dd", "st", "ss", "ss2"], 8, (18.7, 2.6), OTHER,
+                "publicTransport", line=5, start=-70, side=0),
+            Car(r, 6, ["ep3", "ep2", "ep", "st", "gw", "gw2", "gw3", "gw4"], 7, (12.0, 2.6), OTHER, "publicTransport", line=112,
+                start=-45, change_at=35),
+            Car(r, 5, ["al4", "al3", "al2", "al", "dk", "rb", "es", "es2", "gr", "gn2", "gn"], 13, (4.3, 1.8), start=-15),
+            Car(r, 5, ["mw3", "mw2", "mw", "dk", "br", "dd", "st", "ss", "ss2"], 9, (4.6, 1.9), start=-25, change_at=60),
+            Car(r, 5, ["bw", "bw2", "gr", "es2", "es", "rb", "dk", "al", "al2", "al3", "al4"], 11, (4.3, 1.9), start=-30),
+            Car(r, 5, ["rn3", "rn2", "rn", "rb", "dk", "br", "dd", "st", "gw", "gw2", "gw3"], 8, (5.0, 1.9), start=-15),
+            Car(r, 10, ["gw4", "gw3", "gw2", "gw", "st", "dd", "br", "dk", "mw", "mw2", "mw3"], 16, (7.2, 2.2), OTHER, "emergency",
+                siren=True, start=20)]
         self.n = 0
 
     def step(self, t, now):
         """Alle Pakete dieser Sekunde als (Rahmen, Signalstaerke)"""
         out, r, self.n = [], self.rnd, self.n + 1
-        for i, (name, iid, lat, lon) in enumerate(LIGHTS):
+        for i, (name, iid, lat, lon, arms) in enumerate(LIGHTS):
             mac, st, cert = "00:0d:41:12:00:%02x" % (16 + i), 900000 + iid, ("ampel%d" % iid, OTHER)
             c = (now + i * 17) % 60
             go, stop, warn, soon = "protected-Movement-Allowed", "stop-And-Remain", "protected-clearance", "pre-Movement"
@@ -257,7 +287,7 @@ class World:
             out.append((frame(mac, spatem(st, iid, name, groups, now), 2004, lat, lon, gn_type=15, cert=cert,
                               full_cert=self.n % 3 == 0, now=now), -56 - 3 * i + r.randrange(-2, 3)))
             if self.n % 5 == 1:
-                out.append((frame(mac, mapem(st, iid, name, lat, lon, 30 + 12 * i), 2003, lat, lon, gn_type=15, cert=cert,
+                out.append((frame(mac, mapem(st, iid, name, lat, lon, arms), 2003, lat, lon, gn_type=15, cert=cert,
                                   now=now), -57 - 3 * i))
         for c in self.cars:
             if c.change_at is not None and t >= c.change_at:
@@ -268,12 +298,12 @@ class World:
                 if p:
                     its = cam(c.station, c.typ, p[0], p[1], c.v, p[2], *c.dim, role=c.role, line=c.line,
                               siren=c.siren, now=now + k)
-                    d = _dist(p, W["r5"])
+                    d = _dist(p, HOME)
                     out.append((frame(c.mac, its, 2001, p[0], p[1], c.v, p[2], c.typ, c.cert, k == 0, now=now + k),
                                 round(-52 - 20 * math.log10(max(d, 10) / 10) + r.randrange(-2, 3))))
         if self.n % 2 == 0:
-            out.append((frame("00:0d:41:12:00:40", denm(910001, 12, 48.2232, 16.4000, 3, 4, now=now), 2002,
-                              48.2232, 16.4000, gn_type=15, cert=("bau", OTHER), area=800, now=now), -82))
+            out.append((frame("00:0d:41:12:00:40", denm(910001, 12, 53.55863, 9.99416, 3, 4, now=now), 2002,
+                              53.55863, 9.99416, gn_type=15, cert=("bau", OTHER), area=800, now=now), -82))
         return out
 
 

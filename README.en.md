@@ -14,7 +14,8 @@ An ESP32-C5 receives, a program for Ubuntu, Raspberry Pi and Windows does the re
 
 ![Map with traffic lights, vehicles and the signal overview of an intersection](bilder/ueberblick-en.png)
 
-*All pictures show the built-in demo with made-up traffic, without a street map in the background.*
+*All pictures show the built-in demo around Dammtor station in Hamburg: the intersections are real, the traffic is made up. In
+the program, the street map appears underneath.*
 
 ## Features
 
@@ -29,6 +30,7 @@ An ESP32-C5 receives, a program for Ubuntu, Raspberry Pi and Windows does the re
 - GPS: your position as an arrow in the direction of travel, or a dot when stationary, distances, optionally also sent to OpenTrafficMap
 - Range heatmap from the measured signal levels
 - View-only web page on your network, on a port of your choice
+- Header with GNSS status, number of satellites, systems in use (GPS, GLONASS, Galileo …), CPU load and memory
 - Live terminal, statistics, vehicle patterns, light and dark appearance
 - Optional live sharing with [OpenTrafficMap](https://opentrafficmap.org)
 - English, French and German: follows the system language, or choose it on the "Settings" page

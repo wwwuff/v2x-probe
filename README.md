@@ -17,7 +17,8 @@ contact database and optional OpenTrafficMap uplink for Ubuntu, Raspberry Pi and
 
 ![Karte mit Ampeln, Fahrzeugen und Lagebild der Kreuzung](bilder/ueberblick-de.png)
 
-*Alle Bilder zeigen den eingebauten Beispielbetrieb mit erfundenem Verkehr, ohne Straßenkarte im Hintergrund.*
+*Alle Bilder zeigen den eingebauten Beispielbetrieb rund um den Bahnhof Dammtor in Hamburg: Die Kreuzungen gibt es, der
+Verkehr ist erfunden. Im Programm liegt darunter die Straßenkarte.*
 
 ## Was es kann
 
@@ -35,6 +36,7 @@ contact database and optional OpenTrafficMap uplink for Ubuntu, Raspberry Pi and
 - Reichweite als Heatmap aus den gemessenen Pegeln, mit weitester Verbindung je Himmelsrichtung
 - Webseite im Netzwerk: die Karte zum Mitschauen in jedem Browser, Port frei wählbar
 - Terminal mit dem Datenverkehr zwischen Programm und Modul in Echtzeit
+- Kopfzeile mit GNSS-Zustand, Satellitenzahl, benutzten Systemen (GPS, GLONASS, Galileo …), CPU-Last und Arbeitsspeicher
 - Statistik und Fahrzeugmuster (Gruppen nach Zertifikatsaussteller, Maßen und Nachrichtenversion)
 - Schalter für die Weitergabe in Echtzeit an [OpenTrafficMap](https://opentrafficmap.org)
 

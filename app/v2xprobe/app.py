@@ -21,6 +21,7 @@ from .osm import Osm
 from .otm import Uplink
 from .public import Public, addresses
 from .store import KINDS, Store
+from .system import Load
 
 DEFAULTS = {"how": "ble", "address": "", "auto": True, "otm": False, "node_name": "", "home": None, "names": True,
             "pattern_names": {}, "source": "", "node": "", "record": False, "design": "system", "lang": "system",
@@ -73,6 +74,7 @@ class App:
         self.uplink = Uplink(self.log)
         self.uplink.where = lambda: self.here() if self.settings["otm_pos"] else None
         self.gnss = Gnss(self.log)
+        self.load, self.ticks = Load(), 0
         self.coverage = Coverage(self.folder)
         self.public = Public(self)
         self.bye = 0.0                          # Fenster hat sich verabschiedet
@@ -99,7 +101,8 @@ class App:
                 self.public.start(self.settings["web_port"])
         else:
             if mode == "demo":
-                self.settings["home"] = [48.2171, 16.3924]
+                from .demo import HOME
+                self.settings["home"] = list(HOME)
             self.link.start(mode, target)
 
     def _gps(self):
@@ -207,6 +210,9 @@ class App:
             now = time.time()
             self.rate = 0.6 * self.rate + 0.4 * (self.seen - last) / max(0.1, now - last_t)
             last, last_t = self.seen, now
+            self.ticks += 1
+            if self.ticks % 2 == 0:
+                self.load.measure()
             try:
                 self.store.tick(now)
                 nid = self.link.info.get("id", "")
@@ -254,13 +260,13 @@ class App:
                 "listen": round(i["listen"] / 10) if fresh and "listen" in i else None,
                 "fw": i.get("v"), "fw_new": __firmware__ if firmware() else None, "led": i.get("led"), "led_level": i.get("hell"), "up": i.get("up"), "start": i.get("start"),
                 "design": self.settings["design"], "dark": self.dark, "otm": self.uplink.on, "otm_ready": self.uplink.ready, "otm_text": self.uplink.text,
-                "otm_sent": self.uplink.sent, "otm_why": self.uplink.why, "otm_acked": self.uplink.acked, "node": self.settings["node"], "home": self.settings["home"], "gps": self._gps_view(now), "web": self.public.port or None, "coverage": True, "warning": self.store.warning,
+                "otm_sent": self.uplink.sent, "otm_why": self.uplink.why, "otm_acked": self.uplink.acked, "node": self.settings["node"], "home": self.settings["home"], "gps": self._gps_view(now), "load": self.load.info, "web": self.public.port or None, "coverage": True, "warning": self.store.warning,
                 "record": self.settings["record"], "live": self.store.live(now)}
 
     def _gps_view(self, now):
         f = self.gnss.fix(now)
         return {"state": self.gnss.state, "text": self.gnss.text, **({"lat": round(f["lat"], 6), "lon": round(f["lon"], 6), **{
-            k: round(f[k], 1) for k in ("sats", "acc", "speed") if k in f},
+            k: round(f[k], 1) for k in ("sats", "acc", "speed") if k in f}, "systems": self.gnss.systems(now),
             "still": round(now - self.gnss.move_t) if self.gnss.move_t else None, "course": self.gnss.course} if f else {})}
 
     def act(self, name, d):

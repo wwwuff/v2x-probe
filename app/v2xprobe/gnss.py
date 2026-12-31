@@ -11,6 +11,9 @@ import time
 MOVING = 0.7                                # m/s; darunter ist es meist nur das Rauschen der Ortung
 FRESH = 15                                  # so lange gilt eine Position nach dem letzten Satz
 GPS_VID = {0x1546, 0x067B, 0x091E}          # u-blox, Prolific (viele GPS-Maeuse), Garmin
+SYSTEM = {1: "GPS", 2: "GLONASS", 3: "Galileo", 4: "BeiDou", 5: "QZSS", 6: "NavIC"}        # Kennung ab NMEA 4.10
+TALKER = {"GP": "GPS", "GL": "GLONASS", "GA": "Galileo", "GB": "BeiDou", "BD": "BeiDou", "GQ": "QZSS", "GI": "NavIC"}
+GPSD = {0: "GPS", 1: "SBAS", 2: "Galileo", 3: "BeiDou", 5: "QZSS", 6: "GLONASS", 7: "NavIC"}
 BAUDS = (9600, 4800, 38400, 115200)
 
 
@@ -61,6 +64,7 @@ def nmea(line):
     try:
         if m[2] == "GGA":
             out["fix"] = f[5] not in ("", "0")
+            out["sbas"] = f[5] == "2"               # mit Korrekturdaten gerechnet
             if out["fix"]:
                 out.update(lat=_deg(f[1], f[2]), lon=_deg(f[3], f[4]), sats=int(f[6] or 0))
                 if f[7]:
@@ -73,6 +77,17 @@ def nmea(line):
                     out["speed"] = float(f[6]) * 0.514444
                 if f[7]:
                     out["heading"] = float(f[7])
+        elif m[2] == "GSA":                         # benutzte Satelliten, je System ein eigener Satz
+            used = [int(x) for x in f[2:14] if x]
+            out["used"] = {}
+            for n in used:
+                s = (SYSTEM.get(int(f[17], 16)) if len(f) > 17 and f[17] else None) or TALKER.get(m[1]) or (
+                    "GLONASS" if 65 <= n <= 96 else "QZSS" if 193 <= n <= 202 else "GPS")
+                if s == "GPS" and (33 <= n <= 64 or 120 <= n <= 158):
+                    s = "SBAS"
+                elif s == "GPS" and 65 <= n <= 96:
+                    s = "GLONASS"
+                out["used"][s] = out["used"].get(s, 0) + 1
         elif m[2] == "GSV":
             out["seen"] = int(f[2] or 0)
     except (ValueError, IndexError):
@@ -94,6 +109,7 @@ class Gnss:
 
     def _rest(self):
         self.course, self.move_t = None, 0.0    # letzte Fahrtrichtung und wann zuletzt in Bewegung
+        self.used = {}                          # System -> (Anzahl benutzter Satelliten, Zeit)
         self.mark, self.speeds = None, False    # Vergleichsort; ob der Empfaenger Tempo liefert
 
     def _motion(self, d, now):
@@ -139,7 +155,19 @@ class Gnss:
         """gueltige Position oder None"""
         return self.pos if self.pos and (now or time.time()) - self.pos_t < FRESH else None
 
+    def systems(self, now=None):
+        """benutzte Systeme mit Satellitenzahl, z. B. {"GPS": 7, "SBAS": 1}"""
+        now = now or time.time()
+        return {s: n for s, (n, t) in sorted(self.used.items(), key=lambda x: (x[0] == "SBAS", -x[1][0])) if n is not None and now - t < 6}
+
     def _take(self, d, name):
+        t = time.time()
+        for s, n in (d.get("used") or {}).items():
+            self.used[s] = n, t
+        if d.get("sbas"):
+            self.used["SBAS"] = max(1, self.systems().get("SBAS", 1)), t
+        if d.get("kind") in ("GSA", "GSV"):
+            return
         if d.get("fix") and "lat" in d:
             self.pos = {**{k: self.pos[k] for k in ("sats", "acc", "speed", "heading") if k in self.pos},
                         **{k: d[k] for k in ("lat", "lon", "sats", "acc", "speed", "heading") if k in d}}
@@ -263,8 +291,11 @@ class Gnss:
                         self._take({"fix": fix, **({"lat": d["lat"], "lon": d["lon"]} if fix else {}), **{
                             a: float(d[k]) for a, k in (("speed", "speed"), ("heading", "track"), ("acc", "eph")) if k in d
                             and math.isfinite(float(d[k]))}}, "gpsd")
-                    elif c == "SKY" and "uSat" in d and self.pos:
-                        self.pos["sats"] = d["uSat"]
+                    elif c == "SKY":
+                        if "uSat" in d and self.pos:
+                            self.pos["sats"] = d["uSat"]
+                        used = [GPSD.get(x.get("gnssid"), "GPS") for x in d.get("satellites", ()) if x.get("used")]
+                        self.used.update({s: (used.count(s), time.time()) for s in set(used)})
                 if not device and time.time() - t0 > 3:         # gpsd laeuft, hat aber keinen Empfaenger
                     break
         return ok

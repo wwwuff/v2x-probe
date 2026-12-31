@@ -187,7 +187,7 @@ class Plan(unittest.TestCase):
         raw = demo.frame("00:0d:41:12:00:10", demo.mapem(1, 77, "X", 48.2, 16.4, 0), 2003, 48.2, 16.4, gn_type=15)
         for _ in range(40):
             m = decode.decode(raw)
-            bad += [x["id"] for x in m.get("maps", [{"id": "leer"}]) if x["id"] != (40, 77)] + ([m["undecoded"]] if "undecoded" in m else [])
+            bad += [x["id"] for x in m.get("maps", [{"id": "leer"}]) if x["id"] != (49, 77)] + ([m["undecoded"]] if "undecoded" in m else [])
         stop.set()
         self.assertEqual(bad, [])
 
@@ -197,13 +197,13 @@ class Plan(unittest.TestCase):
             m = decode.decode(demo.frame("00:0d:41:12:00:10", demo.mapem(1, 77, "X", 48.2, 16.4, 0), 2003, 48.2, 16.4, gn_type=15))
             for part in (slice(0, 9), slice(9, 16)):
                 s.add(dict(m, maps=[dict(m["maps"][0], lanes=m["maps"][0]["lanes"][part])]), time.time(), -60)
-            c = s.all["K:40-77"]
+            c = s.all["K:49-77"]
             self.assertEqual(len(c.lanes), 16)
             s.save()
-            c = store.Store(d).all["K:40-77"]
+            c = store.Store(d).all["K:49-77"]
             self.assertEqual((len(c.lanes), c.plan["rev"]), (16, 1))
             s.add(dict(m, maps=[dict(m["maps"][0], rev=2, lanes=m["maps"][0]["lanes"][:3])]), time.time(), -60)
-            self.assertEqual(len(s.all["K:40-77"].lanes), 3)            # neuer Plan ersetzt den alten
+            self.assertEqual(len(s.all["K:49-77"].lanes), 3)            # neuer Plan ersetzt den alten
 
 
 class Webseite(unittest.TestCase):
@@ -347,6 +347,28 @@ class Fenster(unittest.TestCase):
                 p = M.Protocol(d); self.assertFalse(p.crashed)
             finally:
                 faulthandler.disable()
+
+
+class Anzeige(unittest.TestCase):
+    def test_systeme(self):
+        g = gnss.Gnss()
+        for b in ("GPGGA,120000.00,5333.6042,N,00959.3532,E,2,09,0.9,17.0,M,45.0,M,,", "GPGSA,A,3,04,05,09,12,17,19,25,,,,,,1.8,0.9,1.5",
+                  "GLGSA,A,3,70,71,,,,,,,,,,,1.8,0.9,1.5"):
+            g._take(gnss.nmea(sentence(b).decode()), "COM5")
+        self.assertEqual(g.systems(), {"GPS": 7, "GLONASS": 2, "SBAS": 1})
+        self.assertEqual((g.state, g.pos["sats"]), ("da", 9))
+        self.assertEqual(g.systems(time.time() + 10), {})
+        n = gnss.nmea(sentence("GNGSA,A,3,02,07,,,,,,,,,,,1.8,0.9,1.5,3").decode())      # NMEA 4.10 mit Systemkennung
+        self.assertEqual(n["used"], {"Galileo": 2})
+        n = gnss.nmea(sentence("GNGSA,A,3,02,70,,,,,,,,,,,1.8,0.9,1.5").decode())        # aeltere Empfaenger: nach Nummern
+        self.assertEqual(n["used"], {"GPS": 1, "GLONASS": 1})
+
+    def test_last(self):
+        from v2xprobe.system import Load
+        x = Load()
+        time.sleep(0.4)
+        x.measure()
+        self.assertTrue(0 <= x.info["cpu"] <= 100 and 0 < x.info["own_ram"] < x.info["ram"] <= x.info["ram_all"])
 
 
 if __name__ == "__main__":

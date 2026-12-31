@@ -82,7 +82,7 @@ L.control.zoom({ position: 'topright', zoomInTitle: T`Hineinzoomen`, zoomOutTitl
 map.attributionControl.setPrefix(false);
 L.tileLayer(WEB ? 'https://tile.openstreetmap.org/{z}/{x}/{y}.png' : '/tiles/{z}/{x}/{y}.png', { maxZoom: 21, maxNativeZoom: 19, attribution: `© <a href="https://www.openstreetmap.org/copyright">${T`OpenStreetMap-Mitwirkende`}</a>` }).addTo(map);
 let placed = false;
-try { const v = JSON.parse(localStorage.view); map.setView(v.slice(0, 2), v[2]); } catch { map.setView([48.2082, 16.3738], 13); }
+try { const v = JSON.parse(localStorage.view); map.setView(v.slice(0, 2), v[2]); } catch { map.setView([51.2, 10.4], 6); }
 map.on('moveend', () => { const c = map.getCenter(); try { localStorage.view = JSON.stringify([c.lat, c.lng, map.getZoom()]); } catch { } });
 const here = () => S.gps?.lat != null ? [S.gps.lat, S.gps.lon] : S.home;
 const lay = { cov: L.layerGroup().addTo(map), track: L.layerGroup().addTo(map), stop: L.layerGroup().addTo(map), old: L.layerGroup().addTo(map), live: L.layerGroup().addTo(map), home: L.layerGroup().addTo(map) };
@@ -393,7 +393,7 @@ function sideDetail(el) {
   ${c.plan ? `<div><button type="button" class="btn" id="plan">${T`Auf der Karte groß ansehen`}</button></div>` : ''}
   ${pl ? laneTable(pl, l?.light) : c.group === 'ampel' && !c.plan ? `<p class="muted" style="font-size:14px">${T`Von dieser Kreuzung war noch kein Plan (MAPEM) zu hören. Bis dahin sind nur die Signalgruppen bekannt, nicht ihre Fahrspuren.`}</p>` : ''}
   <dl>${rows.join('')}</dl>
-  <form id="cf" class="field"><label class="field">${T`Kommentar`}<textarea id="ct" rows="2" maxlength="300" placeholder="${T`z. B. Autobus der Linie 29A`}">${esc(c.comment)}</textarea></label><button class="btn">${T`Kommentar speichern`}</button></form>
+  <form id="cf" class="field"><label class="field">${T`Kommentar`}<textarea id="ct" rows="2" maxlength="300" placeholder="${T`z. B. Bus der Linie 5`}">${esc(c.comment)}</textarea></label><button class="btn">${T`Kommentar speichern`}</button></form>
   ${c.group === 'auto' ? `<p class="muted" style="font-size:14px">${T`Autos wechseln regelmäßig ihre Kennung. Der Kommentar gehört daher zu dieser einen Fahrt.`}</p>` : ''}
   ${g.length ? `<div class="sect"><h2>${T`Signalgruppen`}</h2>${g.map(([k, v]) => `<label class="check"><input type="radio" name="sg" value="${k}" ${+k === l.light.main ? 'checked' : ''}>${lampSvg(v.s, 14, 34)}<span style="flex:1">${T`Gruppe ${k}: ${WORD[v.s]}`}</span><small>${v.rest != null ? v.rest + ' s' : ''}</small></label>`).join('')}<small>${T`Die gewählte Gruppe steht auf der Karte. Ab Zoomstufe 17 erscheint der Plan der Kreuzung.`}</small></div>` : ''}
   ${c.all_ids.length ? `<div class="sect"><h2>${c.all_ids.length === 1 ? T`Eine Identität auf dieser Fahrt` : c.group === 'auto' ? T`${c.all_ids.length} Identitäten auf dieser Fahrt` : T`${c.all_ids.length} Identitäten`}</h2><ol class="ids">${c.all_ids.slice(0, 30).map(i => `<li><div><b style="font-weight:500">ID ${i.id}</b><small>${T`${clock(i.from)} bis ${clock(i.to)}`}</small></div><small>MAC ${esc(i.mac)}</small></li>`).join('')}</ol>${(x.wechsel || []).slice(-1).map(w => `<p style="font-size:14px">${T`Wechsel um ${clock(w.t, true)}: ${dec(w.pause)} s Pause, ${dec(w.abstand)} m Abweichung vom erwarteten Ort, gleiche Richtung und Maße.`}</p><button type="button" class="btn" id="split">${T`Zuordnung trennen`}</button>`).join('')}</div>` : ''}
@@ -584,6 +584,16 @@ P.einstellungen = async () => {
 $('#otm').onclick = run(async () => { await api('otm', { on: !S.otm }); await poll(); });
 $('#warn button').onclick = run(async () => { await api('dismiss'); $('#warn').hidden = true; });
 const oldFw = () => S.link === 'da' && S.fw && S.fw_new && S.fw !== S.fw_new;
+const gb = b => dec(b / 2 ** 30, 1);
+function sysInfo() {
+  const e = $('#sys'), g = S.gps, l = S.load; if (WEB || !g) return;
+  const sys = Object.keys(g.systems || {}), rows = [];
+  rows.push(g.state === 'aus' ? T`GNSS aus` : g.lat != null ? T`GNSS verbunden` : g.state === 'fehler' ? T`GNSS nicht verbunden` : /wartet/.test(g.text) ? T`GNSS wartet auf Satelliten` : T`GNSS wird gesucht`);
+  if (g.lat != null) rows.push([g.sats != null ? T`${g.sats} Satelliten` : '', sys.join(' + ')].filter(Boolean).join(', '));
+  if (l) rows.push(`CPU ${l.cpu} % · RAM ${gb(l.ram)}/${gb(l.ram_all)} GB`);
+  e.innerHTML = rows.filter(Boolean).map(x => `<span>${esc(x)}</span>`).join(''); e.hidden = false;
+  e.title = [tr(g.text), ...Object.entries(g.systems || {}).map(([k, n]) => `${k}: ${n}`), l ? T`Dieses Programm: CPU ${dec(l.own_cpu, 1)} %, RAM ${Math.round(l.own_ram / 2 ** 20)} MB` : ''].filter(Boolean).join('\n');
+}
 let homeSig = 'x', busy = false, n = 0, silent = 0;
 async function poll() {
   if (busy) return; busy = true;
@@ -594,7 +604,7 @@ async function poll() {
     $('#f-rate').textContent = T`${dec(S.rate, S.rate < 10 ? 1 : 0)} Pakete/s`; $('#f-total').textContent = T`Kontakte in der Datei: ${num(S.total)}`;
     $('#f-listen').textContent = S.listen != null ? T`Lauscht ${S.listen} % der Zeit` : '';
     $('#f-mode').textContent = S.mode === 'demo' ? T`Beispielbetrieb: alles erfunden, nichts wird gespeichert` : S.mode === 'pcap' ? T`Mitschnitt, wird nicht gespeichert` : S.otm && S.otm_sent ? T`An OpenTrafficMap gesendet: ${num(S.otm_sent)}` : '';
-    $('#warn').hidden = !S.warning; $('#warn span').textContent = tr(S.warning);
+    sysInfo(); $('#warn').hidden = !S.warning; $('#warn span').textContent = tr(S.warning);
     const look = { hell: 'hell', dunkel: 'dunkel' }[S.design] || (S.dark == null ? '' : S.dark ? 'dunkel' : 'hell');
     if (document.documentElement.dataset.design !== look) document.documentElement.dataset.design = look;
     const old = oldFw(); $('#fw').hidden = !old; if (old) $('#fw span').textContent = T`Auf dem Modul läuft noch Firmware ${S.fw}. Zum Programm gehört ${S.fw_new}.`;
