@@ -77,6 +77,7 @@ class App:
         self.public = Public(self)
         self.bye = 0.0                          # Fenster hat sich verabschiedet
         self.asked = 0.0                        # letzte Anfrage des Fensters
+        self.windows, self.opened, self.win_lock = 0, False, threading.Lock()     # offene Fenster; ob es je eines gab
         self.q = queue.Queue(5000)
         self.lines, self.line_no, self.line_lock = deque(maxlen=400), 0, threading.Lock()
         self.link = Link(self._on_frame, self.log)

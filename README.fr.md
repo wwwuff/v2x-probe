@@ -107,6 +107,14 @@ sudo loginctl enable-linger $USER
 
 <img src="bilder/webseite-fr.png" width="300" alt="Page web sur téléphone">
 
+## Exemple de montage
+
+<img src="bilder/aufbau.jpg" width="600" alt="ESP32-C5 sur une platine d’essai à côté d’un récepteur GPS USB">
+
+Un ESP32-C5 (carte XH-C5E avec module N16R8) sur la prise « USB », à côté un récepteur GPS USB avec u-blox 7, tous deux sur
+un concentrateur USB. Le voyant est vert à turquoise : le module est connecté. Le récepteur GPS est facultatif : sans lui,
+cliquez votre position sur la carte.
+
 ## Installer le firmware
 
 Compatible : ESP32-C5 avec 16 Mo de flash (module N16R8), conçu pour la carte XH-C5E V2.0.

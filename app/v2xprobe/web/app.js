@@ -36,7 +36,7 @@ const WORD = { rot: T`Rot`, rotgelb: T`Rot-Gelb`, gelb: T`Gelb`, blinkt: T`Blink
 let S = { live: [] }, mode = 'live', picked = null, detail = null, pageNo = 0;
 
 async function api(name, d = {}) {
-  const r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-V2X': '1' }, body: JSON.stringify(d) });
+  const r = await fetch('/api/' + name, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-V2X': '1' }, body: JSON.stringify(d) }).catch(() => { throw new Error(T`Das Programm antwortet nicht.`); });
   const j = await r.json().catch(() => null);
   if (!r.ok) throw new Error(tr(j?.error) || T`Das Programm antwortet nicht.`);
   return j;
@@ -584,11 +584,11 @@ P.einstellungen = async () => {
 $('#otm').onclick = run(async () => { await api('otm', { on: !S.otm }); await poll(); });
 $('#warn button').onclick = run(async () => { await api('dismiss'); $('#warn').hidden = true; });
 const oldFw = () => S.link === 'da' && S.fw && S.fw_new && S.fw !== S.fw_new;
-let homeSig = 'x', busy = false, n = 0;
+let homeSig = 'x', busy = false, n = 0, silent = 0;
 async function poll() {
   if (busy) return; busy = true;
   try {
-    const r = await fetch('/api/state'); if (!r.ok) throw 0; const was = S.packets; S = await r.json(); if (WEB && was != null && S.packets > was) blink();
+    const r = await fetch('/api/state'); if (!r.ok) throw 0; const was = S.packets; S = await r.json(); silent = 0; if (WEB && was != null && S.packets > was) blink();
     $('#conn .dot').className = 'dot ' + S.link; $('#conn span').textContent = tr(S.link_text) || '';
     const b = $('#otm'); if (!WEB) b.setAttribute('aria-checked', S.otm); b.classList.toggle('wait', !!S.otm && !S.otm_ready); $('small', b).textContent = tr(S.otm_text); b.title = tr(S.otm_why) || '';
     $('#f-rate').textContent = T`${dec(S.rate, S.rate < 10 ? 1 : 0)} Pakete/s`; $('#f-total').textContent = T`Kontakte in der Datei: ${num(S.total)}`;
@@ -607,7 +607,7 @@ async function poll() {
       drawLive(); side();
       if (mode === 'all' && n++ % 20 === 0) loadAll();
     } else if (page() === 'verbinden') P.verbinden.tick?.(); else if (page() === 'einstellungen') P.einstellungen.tick?.();
-  } catch { $('#conn .dot').className = 'dot fehler'; $('#conn span').textContent = T`Programm antwortet nicht`; }
+  } catch { $('#conn .dot').className = 'dot fehler'; $('#conn span').textContent = ++silent > 5 && !WEB ? T`Programm beendet, bitte neu starten` : T`Programm antwortet nicht`; }
   busy = false;
 }
 // ---------------------------------------------------------------- Terminal: was gerade ueber die Leitung geht
@@ -645,4 +645,5 @@ try { if (localStorage.term === '0') $('#t-sw').click(); } catch { }
 setInterval(term, 300);
 
 if (!WEB) addEventListener('pagehide', () => fetch('/api/bye', { method: 'POST', keepalive: true, headers: { 'X-V2X': '1' }, body: '{}' }));
+if (!WEB) new EventSource('/api/alive');       // sagt dem Programm, dass es das Fenster noch gibt
 setMode('live'); route(); poll(); setInterval(poll, WEB ? 2000 : 1000);

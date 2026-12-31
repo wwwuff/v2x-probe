@@ -4,6 +4,7 @@
 import json
 import os
 import secrets
+import select
 import threading
 import time
 from http.cookies import SimpleCookie
@@ -42,7 +43,7 @@ def serve(app, port=0):
             try:
                 self.end_headers()
                 self.wfile.write(body)
-            except (BrokenPipeError, ConnectionResetError):     # Fenster hat inzwischen weitergeblaettert
+            except ConnectionError:     # Fenster hat inzwischen weitergeblaettert
                 self.close_connection = True
 
         def allowed(self):
@@ -75,6 +76,8 @@ def serve(app, port=0):
                                  [("Cache-Control", "no-cache")])
             if path == "/api/state":
                 return self.reply(app.state)
+            if path == "/api/alive":
+                return self.alive()
             if path == "/api/log":
                 return self.reply(lambda: app.terminal(int(query or 0)))
             z = valid_tile(path)
@@ -82,6 +85,33 @@ def serve(app, port=0):
                 b = app.osm.tile(*z)
                 return self.send(200, b, "image/png", [("Cache-Control", "max-age=86400")]) if b else self.send(404)
             self.send(404)
+
+        def alive(self):
+            """Bleibt offen, solange es das Fenster gibt. Anfragen im Sekundentakt taugen dafuer nicht: verdeckte oder
+            minimierte Fenster drosselt der Browser nach einigen Minuten auf eine Anfrage pro Minute."""
+            self.close_connection = True
+            with app.win_lock:
+                app.windows += 1
+                app.opened, app.bye = True, 0.0
+            try:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b"retry: 1000\n\n")
+                quiet = 0
+                while not app.stop.is_set():
+                    if select.select([self.connection], [], [], 1)[0]:
+                        if not self.connection.recv(1024):          # Fenster zu
+                            break
+                    quiet += 1
+                    if quiet % 30 == 0:
+                        self.wfile.write(b":\n\n")
+            except OSError:
+                pass
+            finally:
+                with app.win_lock:
+                    app.windows -= 1
 
         def do_POST(self):
             n = int(self.headers.get("Content-Length") or 0)
@@ -110,10 +140,14 @@ def serve(app, port=0):
                 code, r = 500, {"error": "Unerwarteter Fehler: %s" % type(e).__name__}
             try:
                 self.send(code, json.dumps(r, ensure_ascii=False).encode())
-            except (BrokenPipeError, ConnectionResetError):
+            except ConnectionError:
                 pass
 
-    srv = ThreadingHTTPServer(("127.0.0.1", port), H)
+    class Server(ThreadingHTTPServer):
+        request_queue_size = 64
+        allow_reuse_address = os.name != "nt"       # unter Windows hiesse das: zwei Programme am selben Port
+
+    srv = Server(("127.0.0.1", port), H)
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, "http://127.0.0.1:%d/?k=%s" % (srv.server_port, token)

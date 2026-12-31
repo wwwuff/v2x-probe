@@ -111,6 +111,14 @@ sudo loginctl enable-linger $USER
 
 <img src="bilder/webseite-de.png" width="300" alt="Webseite am Handy">
 
+## Beispielaufbau
+
+<img src="bilder/aufbau.jpg" width="600" alt="ESP32-C5 auf einem Steckbrett, daneben eine GPS-Maus">
+
+So kann es aussehen: ein ESP32-C5 (Platine XH-C5E mit Modul N16R8) an der Buchse „USB“, daneben eine GPS-Maus mit
+u-blox 7, beide an einem USB-Verteiler. Die Leuchte zeigt Grün bis Türkis, das Modul ist also verbunden. Ohne GPS-Maus
+geht es auch, dann den Standort auf der Karte anklicken.
+
 ## Firmware aufspielen
 
 Unterstützt: ESP32-C5 mit 16 MB Flash (Modul N16R8), gebaut für die Platine XH-C5E V2.0.
@@ -164,6 +172,7 @@ Alles liegt in `~/.local/share/v2x-probe`, unter Windows in `%LOCALAPPDATA%\v2x-
 | `v2x-reichweite.csv` | Messwerte für die Heatmap |
 | `v2x-archiv-*.csv` | beim Aufräumen gesicherte Kontakte |
 | `v2x-kontakte-sicherung-*.csv` | Sicherung vor einem Import |
+| `protokoll.txt` | Start, Ende und Fehler des Programms, zum Klären von Abstürzen |
 | `mitschnitt-*.pcap` | Mitschnitte für Wireshark, wenn eingeschaltet |
 
 ## Privatsphäre

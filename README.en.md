@@ -107,6 +107,14 @@ sudo loginctl enable-linger $USER
 
 <img src="bilder/webseite-en.png" width="300" alt="Web page on a phone">
 
+## Example setup
+
+<img src="bilder/aufbau.jpg" width="600" alt="ESP32-C5 on a breadboard next to a USB GPS receiver">
+
+An ESP32-C5 (XH-C5E board with N16R8 module) on the port marked "USB", next to it a USB GPS receiver with u-blox 7, both on
+one USB hub. The light is green to turquoise, so the module is connected. The GPS receiver is optional: without it, click your
+location on the map.
+
 ## Install the firmware
 
 Supported: ESP32-C5 with 16 MB flash (N16R8 module), built for the XH-C5E V2.0 board.

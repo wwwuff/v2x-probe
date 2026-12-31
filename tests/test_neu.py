@@ -36,6 +36,8 @@ def until(fn, s=8):
         time.sleep(0.05)
     return False
 
+from v2xprobe import __main__ as M
+
 
 class Gps(unittest.TestCase):
     def serve(self, *parts, wait=b""):
@@ -282,6 +284,69 @@ class Webseite(unittest.TestCase):
                 self.assertRaises(ValueError, b.act, "settings", {"web_port": 70000})
             finally:
                 b.close()
+
+
+class Fenster(unittest.TestCase):
+    """Das Programm darf nur enden, wenn das Fenster wirklich zu ist (0.3.1 beendete sich bei verdecktem Fenster)"""
+
+    class Kern:
+        windows, opened, bye, asked = 1, True, 0.0, 0.0
+
+    def warte(self, k, running, secs):
+        r = []
+        t = threading.Thread(target=lambda: r.append(M.wait_closed(k, lambda: running, 0.0002)), daemon=True)
+        t.start()
+        t.join(secs)
+        return r
+
+    def test_verdeckt_bleibt_an(self):
+        k = self.Kern()                             # keine Anfragen, Startprozess weg, Verbindung steht
+        self.assertEqual(self.warte(k, False, 2), [])
+        k.windows, k.bye = 0, 1.0
+        time.sleep(0.5)
+
+    def test_enden(self):
+        k = self.Kern()
+        k.windows, k.bye = 0, 1.0
+        self.assertEqual(self.warte(k, True, 5), ["Fenster geschlossen"])
+        k.bye = 0.0
+        self.assertEqual(self.warte(k, False, 5), ["Browser beendet"])
+        self.assertEqual(self.warte(k, True, 5), ["Fenster seit 15 Minuten weg"])
+        k.opened = False
+        self.assertEqual(self.warte(k, True, 5), ["Fenster ging nicht auf"])
+
+    def test_verbindung(self):
+        import http.client
+        from v2xprobe import app, server
+        a = app.App("demo")
+        srv, url = server.serve(a)
+        try:
+            def weg(k):
+                c = http.client.HTTPConnection("127.0.0.1", srv.server_port)
+                c.request("GET", "/api/alive", headers={"Cookie": k})
+                return c, c.getresponse()
+            c, r = weg("")
+            self.assertEqual((r.status, a.windows), (403, 0))
+            c, r = weg("v2x=" + url.split("k=")[1])
+            self.assertEqual((r.status, a.windows, a.opened), (200, 1, True))
+            r.close(); c.close()
+            for _ in range(50):
+                if not a.windows:
+                    break
+                time.sleep(0.1)
+            self.assertEqual(a.windows, 0)
+        finally:
+            srv.shutdown(); srv.server_close(); a.close()
+
+    def test_protokoll(self):
+        with tempfile.TemporaryDirectory() as d:
+            import faulthandler
+            try:
+                p = M.Protocol(d); self.assertFalse(p.crashed)
+                p = M.Protocol(d); self.assertTrue(p.crashed); p.line("Ende: Test")
+                p = M.Protocol(d); self.assertFalse(p.crashed)
+            finally:
+                faulthandler.disable()
 
 
 if __name__ == "__main__":

@@ -341,7 +341,8 @@ const TEXTE = {
   "Lagebild der Kreuzung": ["Situation at the intersection", "Situation au carrefour"],
   "Auf der Karte groß ansehen": ["View large on the map", "Voir en grand sur la carte"],
   "Die Lichtzeichen erscheinen, sobald die Ampel wieder zu hören ist.": ["The signals appear as soon as the traffic light is heard again.", "Les signaux apparaissent dès que le feu est de nouveau reçu."],
-  "derzeit nicht zu hören": ["not being heard right now", "pas reçu en ce moment"]
+  "derzeit nicht zu hören": ["not being heard right now", "pas reçu en ce moment"],
+  "Programm beendet, bitte neu starten": ["Program ended, please restart it", "Programme arrêté, veuillez le relancer"]
  },
  "dienst": {
   "Fußgänger": ["Pedestrian", "Piéton"],
@@ -510,6 +511,7 @@ const TEXTE = {
   "Empfänger über USB oder Bluetooth verbinden": ["connect the receiver via USB or Bluetooth", "connecter le récepteur en USB ou Bluetooth"],
   "GPS-Quelle: auto, gpsd, Anschluss, Rechner:Port oder off": ["GPS source: auto, gpsd, a port, host:port or off", "source GPS : auto, gpsd, un port, hôte:port ou off"],
   "Weitergabe an OpenTrafficMap": ["share with OpenTrafficMap", "partage avec OpenTrafficMap"],
-  "Standort und Reichweite auf der Webseite zeigen": ["show location and range on the web page", "afficher position et portée sur la page web"]
+  "Standort und Reichweite auf der Webseite zeigen": ["show location and range on the web page", "afficher position et portée sur la page web"],
+  "Beim letzten Mal wurde das Programm unerwartet beendet. Einzelheiten stehen in protokoll.txt im Datenordner.": ["The program ended unexpectedly last time. Details are in protokoll.txt in the data folder.", "La dernière fois, le programme s’est arrêté de façon inattendue. Les détails sont dans protokoll.txt, dans le dossier de données."]
  }
 };

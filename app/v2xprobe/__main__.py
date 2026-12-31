@@ -85,7 +85,7 @@ def browser_exe():
 
 def browser_window(url, core):
     """Windows, oder Linux ohne WebKitGTK: eigenes Fenster von Edge/Chrome, sonst der normale Browser"""
-    exe, p = browser_exe(), None
+    exe, p, prof = browser_exe(), None, None
     if exe:
         from .app import xdg
         prof = os.path.join(xdg("XDG_CACHE_HOME", ".cache"), "v2x-probe", "fenster")
@@ -94,16 +94,29 @@ def browser_window(url, core):
     else:
         import webbrowser
         webbrowser.open(url)
-    t0 = time.time()
-    while True:                                     # Ende, sobald das Fenster zu ist
-        time.sleep(0.5)
-        now = time.time()
-        if p and p.poll() is not None and now - core.asked > 5 and now - t0 > 20:
-            return
-        if core.bye and now - core.bye > 6 and core.asked < core.bye + 1:
-            return
-        if not core.asked and now - t0 > 180:       # Browser ging nie auf
-            return
+
+    def running():
+        """Der gestartete Prozess reicht das Fenster oft an ein laufendes Edge weiter und endet; Klarheit gibt dessen Sperrdatei"""
+        return not p or p.poll() is None or any(os.path.lexists(os.path.join(prof, n)) for n in ("lockfile", "SingletonLock"))
+
+    return wait_closed(core, running)
+
+
+def wait_closed(core, running, tick=0.5):
+    """Wartet, bis das Fenster wirklich zu ist. Zaehlt eigene Takte statt Uhrzeit, damit Ruhezustand nicht stoert."""
+    gone = 0.0
+    while True:
+        time.sleep(tick)
+        gone = 0.0 if core.windows else gone + 0.5
+        if core.opened:
+            if gone > 6 and core.bye:
+                return "Fenster geschlossen"
+            if gone > 20 and not running():
+                return "Browser beendet"
+            if gone > 900:
+                return "Fenster seit 15 Minuten weg"
+        elif gone > 180 and (not core.asked or time.time() - core.asked > 900):
+            return "Fenster ging nicht auf"
 
 
 def running_note():
@@ -159,6 +172,40 @@ def single_instance():
     return f
 
 
+class Protocol:
+    """protokoll.txt im Datenordner: Start, Ende und Fehler, damit sich ein Absturz klaeren laesst"""
+
+    def __init__(self, folder):
+        self.path = os.path.join(folder, "protokoll.txt")
+        old = ""
+        try:
+            with open(self.path, encoding="utf-8", errors="replace") as f:
+                old = f.read()
+        except OSError:
+            pass
+        last = [x for x in old.splitlines() if " Start " in x or " Ende: " in x]
+        self.crashed = bool(last) and " Start " in last[-1]
+        self.f = open(self.path, "w", encoding="utf-8", errors="replace", buffering=1)
+        self.f.write(old[-200_000:])
+        self.room = 500_000
+        self.line("Start %s, Python %s, %s" % (__version__, sys.version.split()[0], sys.platform))
+        import faulthandler
+        faulthandler.enable(self.f)
+        if sys.stderr is None:                      # Windows ohne Eingabeaufforderung
+            sys.stderr = self
+
+    def line(self, text):
+        self.f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + text + "\n")
+
+    def write(self, s):                             # als Ersatz fuer stderr, mit Obergrenze
+        if self.room > 0:
+            self.room -= len(s)
+            self.f.write(s)
+
+    def flush(self):
+        self.f.flush()
+
+
 def main():
     def _(s):
         return lang.tr(s, now)
@@ -195,6 +242,14 @@ def main():
         sys.exit(_("Datei nicht gefunden: " + o.pcap))
     a = A.App("demo" if o.demo else "pcap" if o.pcap else "normal", o.pcap)
     headless = o.server is not None
+    proto, why = None, "beendet"
+    if a.mode == "normal":
+        try:
+            proto = Protocol(a.folder)
+            if proto.crashed:
+                a.log("fehler", "Beim letzten Mal wurde das Programm unerwartet beendet. Einzelheiten stehen in protokoll.txt im Datenordner.")
+        except OSError:
+            pass
     if a.mode == "normal":
         if o.connect:
             a.act("connect", {"how": o.connect})
@@ -230,13 +285,18 @@ def main():
             while True:
                 time.sleep(3600)
         elif os.name == "nt" or not has_gtk():
-            browser_window(url, a)
+            why = browser_window(url, a)
         else:
             window(url, "wuff's v2x probe" if a.mode == "normal" else lang.tr("wuff's v2x probe, Beispiel", a.lang), a.mode != "normal", a)
     except (KeyboardInterrupt, SystemExit):
         pass
+    except Exception as e:
+        why = "Fehler %s: %s" % (type(e).__name__, e)
+        raise
     finally:
         a.close()
+        if proto:
+            proto.line("Ende: " + why)
         if a.mode != "normal":
             import shutil
             shutil.rmtree(a.folder, ignore_errors=True)
